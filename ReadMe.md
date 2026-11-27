@@ -26,3 +26,25 @@
 - UDP, TCP and WebSocket transports
 - **0 allocs/packet** on the dataplane hot path
 - Interactive TUI for Linux, macOS and Windows
+
+## Application layout
+
+| Path | Responsibility |
+| --- | --- |
+| `src/` | Go module: existing VPN core, CLI/TUI and desktop platform implementations. |
+| `src/mobile/` | Reserved for the Go API exposed to mobile applications. |
+| `src/cmd/desktop-helper/` | Reserved for the desktop process and local GUI control interface. |
+| `ui-godot/` | Godot project for the shared application interface. |
+| `platform/android/` | Reserved for the Kotlin Godot plugin and Android `VpnService`. |
+| `.github/workflows/` | Existing Go checks and release workflows. |
+
+Run Go commands from `src/`. Open `ui-godot/project.godot` in Godot;
+all `res://` paths are relative to `ui-godot/`, not the repository root.
+The shared GUI contract is specified in the Godot project's
+[architecture](ui-godot/docs/ARCHITECTURE.ru.md),
+[business terminology](ui-godot/docs/BUSINESS_ENTITIES.ru.md) and
+[data contracts](ui-godot/docs/RESOURCES.ru.md).
+
+Keep VPN packet processing and desktop network configuration in Go. The Godot
+interface controls the runtime; Android-specific VPN lifecycle and socket
+protection belong in the Android integration.

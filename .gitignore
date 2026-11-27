@@ -15,3 +15,11 @@ __debug_bin*
 
 # Operating system metadata
 .DS_Store
+
+# Application build artifacts and local verification
+/build/
+/releases/
+/temp/
+.gradle/
+*.aar
+/src/tungo.exe

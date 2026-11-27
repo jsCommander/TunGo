@@ -1,0 +1,8 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" path="res://levels/base_level.tscn" id="base"]
+[ext_resource type="PackedScene" path="res://components/ui/app_shell/ui_app_shell.tscn" id="ui"]
+
+[node name="App" instance=ExtResource("base")]
+
+[node name="UI" parent="." instance=ExtResource("ui")]
