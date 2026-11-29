@@ -101,7 +101,9 @@ class GodotDiagnosticsTest(unittest.TestCase):
             self.assertEqual(imported.returncode, 0, f"Import failed; see {log}")
             self.assertEqual(diagnostics(imported.stdout), [], f"Import produced diagnostics; see {log}")
             print(f"  import: {monotonic() - started:.2f}s", flush=True)
-            stories = ["tests/app_startup_test.tscn"]
+            stories = ["tests/ui_helpers_test.tscn", "tests/app_startup_test.tscn", "tests/responsive_mascot_test.tscn"]
+            if os.uname().sysname == "Darwin":
+                stories.append("tests/desktop_backend_test.tscn")
             cases.extend([
                 ("logger", ["res://tests/logger_test.tscn"], [], r"Logger: [1-9]\d* checks, 0 failures"),
             ])

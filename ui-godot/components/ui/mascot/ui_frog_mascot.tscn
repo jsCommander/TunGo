@@ -1,0 +1,21 @@
+[gd_scene load_steps=5 format=3]
+[ext_resource type="Script" path="res://components/ui/mascot/ui_frog_mascot.gd" id="script"]
+[ext_resource type="PackedScene" path="res://components/ui/mascot/ui_frog_eye.tscn" id="eye"]
+[ext_resource type="Material" path="res://resources/themes/frog_palette.tres" id="palette"]
+[ext_resource type="Texture2D" path="res://assets/application/mascot/sleep.png" id="sleep"]
+[node name="FrogMascot" type="Control"]
+custom_minimum_size = Vector2(144, 118)
+mouse_default_cursor_shape = 2
+focus_mode = 2
+script = ExtResource("script")
+[node name="Rig" type="Node2D" parent="."]
+unique_name_in_owner = true
+[node name="Body" type="Sprite2D" parent="Rig"]
+unique_name_in_owner = true
+centered = false
+texture = ExtResource("sleep")
+material = ExtResource("palette")
+[node name="LeftEye" parent="Rig" instance=ExtResource("eye")]
+unique_name_in_owner = true
+[node name="RightEye" parent="Rig" instance=ExtResource("eye")]
+unique_name_in_owner = true

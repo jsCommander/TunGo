@@ -24,6 +24,7 @@ import (
 var (
 	ErrResumeDetected       = errors.New("resume detected")
 	ErrInvalidConfiguration = errors.New("invalid configuration")
+	ErrCleanupFailed        = errors.New("tunnel cleanup failed")
 )
 
 const (
@@ -76,6 +77,9 @@ func (c *Client) Ready() bool {
 func (c *Client) Run(ctx context.Context) error {
 	for ctx.Err() == nil {
 		err := c.runSession(ctx)
+		if errors.Is(err, ErrCleanupFailed) {
+			return err
+		}
 		if err == nil || errors.Is(err, context.Canceled) {
 			return nil
 		}
@@ -119,11 +123,15 @@ func (c *Client) runSession(parentCtx context.Context) error {
 	select {
 	case <-ctx.Done():
 		cancel()
-		<-done //nolint:errcheck
+		if err := <-done; errors.Is(err, ErrCleanupFailed) {
+			return err
+		}
 		return ctx.Err()
 	case <-resume.Watch(ctx):
 		cancel()
-		<-done //nolint:errcheck
+		if err := <-done; errors.Is(err, ErrCleanupFailed) {
+			return err
+		}
 		return ErrResumeDetected
 	case err := <-done:
 		cancel()
@@ -133,7 +141,7 @@ func (c *Client) runSession(parentCtx context.Context) error {
 
 func (c *Client) runTunnel(
 	ctx context.Context,
-) error {
+) (runErr error) {
 	c.sessionReadyAt = time.Time{}
 	configuration, err := c.configurations.Active()
 	if err != nil {
@@ -156,6 +164,7 @@ func (c *Client) runTunnel(
 	defer func() {
 		if err := c.tunManager.Close(); err != nil {
 			slog.Warn("failed to clean stale tunnel state", "err", err)
+			runErr = errors.Join(runErr, ErrCleanupFailed, err)
 		} else {
 			c.tunManager = nil
 		}

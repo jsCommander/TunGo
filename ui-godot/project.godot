@@ -11,11 +11,14 @@ config_version=5
 [application]
 
 config/name="TunGo"
+config/version="0.2.1"
 run/main_scene="res://levels/app/app.tscn"
+config/use_custom_user_dir=true
+config/custom_user_dir_name="TunGo/UI"
 config/features=PackedStringArray("4.7", "GL Compatibility")
-boot_splash/bg_color=Color(0.055, 0.11, 0.055, 1)
+boot_splash/bg_color=Color(0.09, 0.11, 0.13, 1)
 boot_splash/show_image=false
-config/icon="res://assets/application/icons/app_icon.png"
+config/icon="res://assets/application/tungo.png"
 
 [audio]
 
@@ -24,6 +27,8 @@ buses/default_bus_layout="res://game_kit/resources/default_audio_bus_layout.tres
 [autoload]
 
 SB="*res://autoloads/signal_bus.gd"
+SD="*res://autoloads/save_data.gd"
+VPN="*res://autoloads/vpn_client.gd"
 
 [debug]
 
@@ -31,20 +36,21 @@ logs/enabled=false
 
 [display]
 
-window/size/viewport_width=1920
-window/size/viewport_height=1080
-window/size/window_width_override=1280
-window/size/window_height_override=720
-window/stretch/mode="canvas_items"
+window/size/viewport_width=1040
+window/size/viewport_height=700
+window/size/window_width_override=1040
+window/size/window_height_override=700
+window/size/min_width=320
+window/size/min_height=480
 
 [gui]
 
-theme/custom="res://resources/learning_theme.tres"
+theme/custom="res://resources/themes/light.tres"
 
 [rendering]
 
-environment/defaults/default_clear_color=Color(0.96, 0.97, 0.95, 1)
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_s3tc_bptc=true
 textures/vram_compression/import_etc2_astc=true
+environment/defaults/default_clear_color=Color(0.09, 0.11, 0.13, 1)

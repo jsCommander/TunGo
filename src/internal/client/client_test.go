@@ -101,8 +101,8 @@ func TestRunTunnelRetainsManagerWhenDeferredCleanupFails(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	if err := client.runTunnel(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("runTunnel() error = %v, want the original connection cancellation", err)
+	if err := client.runTunnel(ctx); !errors.Is(err, context.Canceled) || !errors.Is(err, ErrCleanupFailed) {
+		t.Fatalf("runTunnel() error = %v, want cancellation and explicit cleanup failure", err)
 	}
 	if client.tunManager == nil {
 		t.Fatal("failed deferred cleanup discarded the manager")
