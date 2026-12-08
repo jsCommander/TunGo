@@ -1,0 +1,9 @@
+{
+  "repository": "https://github.com/camgunz/cmp",
+  "commit": "e564b7a06bd39e7ab2f19f9a616a3d268638a88d",
+  "sha256": {
+    "cmp.c": "3c571e6122a51f9c9cbdf540d107911e291a5a435811b8b2ed079ba6124bc5d9",
+    "cmp.h": "55ca2b05fcfe32c751f72009f8affa4aad382fb05b669ca7e9af1e0cd7fda5e3",
+    "LICENSE": "f6a63dfac45a19c46456081b2724d96f8f45d1830ff132431323232e3a87643b"
+  }
+}

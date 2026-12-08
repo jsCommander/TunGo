@@ -25,6 +25,10 @@ var _layout_style: StyleBoxEmpty = StyleBoxEmpty.new()
 
 # --- Lifecycle ---
 
+func _init() -> void:
+	mouse_filter = Control.MOUSE_FILTER_PASS
+
+
 func _ready() -> void:
 	add_theme_stylebox_override("panel", _layout_style)
 	_update_padding()

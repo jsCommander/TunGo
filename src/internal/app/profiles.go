@@ -33,8 +33,10 @@ type profileFile struct {
 }
 
 type Store struct {
-	directory string
-	profiles  []savedProfile
+	directory    string
+	profiles     []savedProfile
+	routing      RoutingSettings
+	routingError *VpnError
 }
 
 func OpenStore(directory string) (*Store, error) {
@@ -45,12 +47,13 @@ func OpenStore(directory string) (*Store, error) {
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return nil, operationError("storage", "Хранилище профилей должно быть обычным каталогом.")
 	}
-	if err := os.Chmod(directory, 0700); err != nil {
+	if err := protectStorageDirectory(directory); err != nil {
 		return nil, operationError("storage", "Не удалось защитить хранилище профилей.")
 	}
 	s := &Store{directory: directory, profiles: []savedProfile{}}
+	s.loadRouting()
 	path := filepath.Join(directory, "profiles.json")
-	if info, err := os.Lstat(path); err == nil && (!info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0) {
+	if info, err := os.Lstat(path); err == nil && (!info.Mode().IsRegular() || !privateProfileFile(info)) {
 		return nil, operationError("storage", "Небезопасные права файла профилей. Требуется доступ только владельцу (0600).")
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, operationError("storage", "Не удалось прочитать профили.")

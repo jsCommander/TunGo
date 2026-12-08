@@ -23,6 +23,9 @@ func validate(configuration Configuration) error {
 	if len(configuration.X25519PublicKey) != 32 {
 		return fmt.Errorf("invalid X25519PublicKey (server) length %d, expected 32", len(configuration.X25519PublicKey))
 	}
+	if _, err := configuration.WSSRootCAs(); err != nil {
+		return err
+	}
 	active, err := configuration.ActiveSettings()
 	if err != nil {
 		return err

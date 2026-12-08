@@ -2,17 +2,13 @@ class_name FrogMascot extends Control
 
 # --- Constants ---
 
-const NEUTRAL: Texture2D = preload("res://assets/application/mascot/neutral.png")
-const HAPPY: Texture2D = preload("res://assets/application/mascot/happy.png")
-const SLEEP: Texture2D = preload("res://assets/application/mascot/sleep.png")
-const NEUTRAL_LEFT: Texture2D = preload("res://assets/application/mascot/neutral_left.png")
-const NEUTRAL_RIGHT: Texture2D = preload("res://assets/application/mascot/neutral_right.png")
-const NEUTRAL_LEFT_MASK: Texture2D = preload("res://assets/application/mascot/neutral_left_mask.png")
-const NEUTRAL_RIGHT_MASK: Texture2D = preload("res://assets/application/mascot/neutral_right_mask.png")
-const HAPPY_LEFT: Texture2D = preload("res://assets/application/mascot/happy_left.png")
-const HAPPY_RIGHT: Texture2D = preload("res://assets/application/mascot/happy_right.png")
-const HAPPY_LEFT_MASK: Texture2D = preload("res://assets/application/mascot/happy_left_mask.png")
-const HAPPY_RIGHT_MASK: Texture2D = preload("res://assets/application/mascot/happy_right_mask.png")
+const HAPPY: Texture2D = preload("res://assets/application/mascot/rough/chill.png")
+const SLEEP: Texture2D = preload("res://assets/application/mascot/rough/sleep.png")
+const GRUMPY: Texture2D = preload("res://assets/application/mascot/rough/grumpy.png")
+const HAPPY_LEFT_MASK: Texture2D = preload("res://assets/application/mascot/rough/chill_left_mask.png")
+const HAPPY_RIGHT_MASK: Texture2D = preload("res://assets/application/mascot/rough/chill_right_mask.png")
+const GRUMPY_LEFT_MASK: Texture2D = preload("res://assets/application/mascot/rough/grumpy_left_mask.png")
+const GRUMPY_RIGHT_MASK: Texture2D = preload("res://assets/application/mascot/rough/grumpy_right_mask.png")
 
 # --- Signals ---
 
@@ -22,8 +18,10 @@ signal petted
 
 @onready var rig: Node2D = %Rig
 @onready var body: Sprite2D = %Body
+@onready var _body_palette: ShaderMaterial = body.material as ShaderMaterial
 @onready var left_eye: FrogEye = %LeftEye
 @onready var right_eye: FrogEye = %RightEye
+@onready var mood_effects: FrogMoodEffects = %MoodEffects
 
 # --- State ---
 
@@ -34,9 +32,11 @@ var gaze_target: Vector2 = Vector2.ZERO
 var _has_target: bool = false
 var _gaze: Vector2 = Vector2.ZERO
 var _time: float = 0.0
+var _motion_time: float = 0.0
 var _peek_until: float = 0.0
 var _squash: float = 0.0
 var _pet_tween: Tween
+var _pet_pressed: bool = false
 
 # --- Lifecycle ---
 
@@ -46,6 +46,11 @@ func _ready() -> void:
 	get_window().focus_exited.connect(_on_focus_exited)
 	_apply_expression()
 	_layout_rig()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_SCROLL_BEGIN:
+		_pet_pressed = false
 
 
 func _input(event: InputEvent) -> void:
@@ -67,6 +72,7 @@ func _process(delta: float) -> void:
 	if not is_visible_in_tree():
 		return
 	_time += delta
+	_motion_time += delta
 	var sleeping: bool = connection_state == Constants.ConnectionState.DISCONNECTED and _time >= _peek_until
 	if sleeping != (expression == &"sleep"):
 		_apply_expression()
@@ -77,6 +83,7 @@ func _process(delta: float) -> void:
 	left_eye.set_gaze(_gaze)
 	right_eye.set_gaze(_gaze)
 	_layout_rig()
+	mood_effects.animate(_motion_time)
 
 # --- Handlers ---
 
@@ -86,17 +93,18 @@ func _on_resized() -> void:
 
 func _on_focus_exited() -> void:
 	_has_target = false
+	_pet_pressed = false
 
 
 func _on_gui_input(event: InputEvent) -> void:
+	# Touch already produces mouse events. Let ScrollContainer cancel a drag
+	# before treating the release as a single pet tap.
 	if event is InputEventMouseButton:
 		var click: InputEventMouseButton = event as InputEventMouseButton
-		if click.pressed and click.button_index == MOUSE_BUTTON_LEFT:
-			pet()
-			accept_event()
-	elif event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed:
-		pet()
-		accept_event()
+		if click.button_index == MOUSE_BUTTON_LEFT:
+			if not click.pressed and not click.canceled and _pet_pressed and Rect2(Vector2.ZERO, size).has_point(click.position):
+				pet()
+			_pet_pressed = click.pressed and not click.canceled
 	elif event.is_action_pressed("ui_accept"):
 		pet()
 		accept_event()
@@ -109,6 +117,7 @@ func present(state: Constants.ConnectionState) -> void:
 	connection_state = state
 	if is_node_ready():
 		_apply_expression()
+		_layout_rig()
 
 
 func look_at_point(point: Vector2) -> void:
@@ -132,25 +141,46 @@ func pet() -> void:
 func _apply_expression() -> void:
 	var sleeping: bool = connection_state == Constants.ConnectionState.DISCONNECTED and _time >= _peek_until
 	var happy: bool = connection_state == Constants.ConnectionState.CONNECTED
-	expression = &"sleep" if sleeping else (&"happy" if happy else (&"error" if connection_state == Constants.ConnectionState.ERROR else &"checking"))
-	body.texture = SLEEP if sleeping else (HAPPY if happy else NEUTRAL)
+	var error: bool = connection_state == Constants.ConnectionState.ERROR
+	var next: StringName = &"sleep" if sleeping else (&"happy" if happy else (&"error" if error else &"checking"))
+	if expression != next:
+		_motion_time = 0.0
+	expression = next
+	body.texture = SLEEP if sleeping else (GRUMPY if error else HAPPY)
 	left_eye.visible = not sleeping
 	right_eye.visible = not sleeping
-	if happy:
-		left_eye.configure(HAPPY_LEFT, HAPPY_LEFT_MASK, Rect2(120, 130, 153, 103), Vector2(0.5455, 0.519))
-		right_eye.configure(HAPPY_RIGHT, HAPPY_RIGHT_MASK, Rect2(297, 92, 144, 99), Vector2(0.557, 0.5066))
+	if error:
+		left_eye.configure(GRUMPY_LEFT_MASK, Rect2(128, 156, 124, 54), Vector2(36, 48), Vector2(0.55, 0.38))
+		right_eye.configure(GRUMPY_RIGHT_MASK, Rect2(294, 140, 116, 62), Vector2(36, 48), Vector2(0.55, 0.40))
 	else:
-		left_eye.configure(NEUTRAL_LEFT, NEUTRAL_LEFT_MASK, Rect2(125, 130, 154, 104), Vector2(0.5471, 0.5199))
-		right_eye.configure(NEUTRAL_RIGHT, NEUTRAL_RIGHT_MASK, Rect2(302, 89, 143, 101), Vector2(0.5618, 0.5161))
-	var error: bool = connection_state == Constants.ConnectionState.ERROR
-	(body.material as ShaderMaterial).set_shader_parameter("error_amount", 1.0 if error else 0.0)
-	left_eye.set_error(error)
-	right_eye.set_error(error)
+		left_eye.configure(HAPPY_LEFT_MASK, Rect2(135, 155, 123, 55))
+		right_eye.configure(HAPPY_RIGHT_MASK, Rect2(280, 144, 128, 56))
+	mood_effects.present(expression)
 	tooltip_text = "Лягуха · " + Constants.STATES[connection_state]
 
 
 func _layout_rig() -> void:
 	var factor: float = minf(size.x / 512.0, size.y / 416.0)
-	var breath: float = sin(_time * (1.4 if expression == &"sleep" else 2.0)) * 0.006
-	rig.scale = Vector2(factor * (1.0 + _squash * 0.12), factor * (1.0 - _squash * 0.10 + breath))
-	rig.position = Vector2((size.x - 512.0 * rig.scale.x) / 2.0, size.y - 416.0 * rig.scale.y)
+	var stretch: Vector2 = Vector2.ONE
+	var tilt: float = 0.0
+	var offset: float = 0.0
+	var blush: float = 0.0
+	if expression == &"sleep":
+		var breath: float = sin(_motion_time * TAU / 3.6)
+		stretch = Vector2(1.0 - breath * 0.012, 1.0 + breath * 0.025)
+	elif expression == &"happy":
+		var sway: float = sin(_motion_time * TAU / 4.8)
+		tilt = sway * 0.038
+		offset = sway * 3.0
+	elif expression == &"error":
+		blush = FrogAnimation.anger_amount(_motion_time)
+		stretch = Vector2(1.0 + blush * 0.08, 1.0 + blush * 0.09)
+		var mutter: float = sin(_motion_time * 22.0) * sin(_motion_time * 7.0) * blush
+		tilt = mutter * 0.012
+		offset = mutter * 2.5
+	_body_palette.set_shader_parameter("error_amount", blush)
+	rig.scale = factor * stretch * Vector2(1.0 + _squash * 0.12, 1.0 - _squash * 0.10)
+	rig.rotation = tilt
+	rig.position = Vector2(size.x / 2.0 + offset * factor, size.y)
+	mood_effects.scale = Vector2.ONE * factor
+	mood_effects.position = Vector2((size.x - 512.0 * factor) / 2.0, size.y - 416.0 * factor)

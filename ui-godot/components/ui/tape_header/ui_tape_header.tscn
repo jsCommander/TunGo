@@ -21,22 +21,6 @@ layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 2
 
-[node name="MenuToggle" type="Button" parent="Row/LeftWing"]
-unique_name_in_owner = true
-visible = false
-layout_mode = 0
-anchor_top = 0.5
-anchor_bottom = 0.5
-offset_top = -24.0
-offset_right = 48.0
-offset_bottom = 24.0
-grow_vertical = 2
-custom_minimum_size = Vector2(48, 48)
-theme_override_font_sizes/font_size = 20
-toggle_mode = true
-text = "≡"
-tooltip_text = "Открыть меню"
-
 [node name="BrandSpace" type="CenterContainer" parent="Row"]
 unique_name_in_owner = true
 layout_mode = 2

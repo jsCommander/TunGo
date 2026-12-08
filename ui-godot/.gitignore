@@ -2,6 +2,8 @@
 .godot/
 releases
 /temp/
+/native/bin/
+/addons/tungo/*.aar
 
 .DS_Store
 *.kra~

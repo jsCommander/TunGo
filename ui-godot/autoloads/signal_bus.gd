@@ -9,6 +9,13 @@ signal profile_import_requested(content: String, profile_name: String)
 signal profile_delete_requested(profile_id: String)
 signal vpn_changed(view: VpnView)
 signal operation_finished(message: String)
+signal ui_event(component: String, message: String)
+signal local_logs_changed
+signal logs_exported(message: String, kind: Constants.AlertKind)
+signal routing_requested(settings: AppRoutingSettings, reset: bool)
+signal routing_saved(message: String)
+signal app_catalog_requested
+signal app_catalog_changed
 
 # --- Lifecycle ---
 

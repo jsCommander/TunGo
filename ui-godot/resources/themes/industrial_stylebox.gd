@@ -13,6 +13,7 @@ class_name IndustrialStyleBox extends StyleBox
 @export var recessed: bool = false
 @export var ribs: bool = false
 @export var indicator: Color = Color.TRANSPARENT
+@export var grip: bool = false
 
 # --- Lifecycle ---
 
@@ -34,6 +35,11 @@ func _draw(canvas: RID, rect: Rect2) -> void:
 		for index: int in 8:
 			var rib: Rect2 = Rect2(rect.position + Vector2(13, rect.size.y / 2.0 - 11 + index * 3), Vector2(7, 1))
 			RenderingServer.canvas_item_add_rect(canvas, rib, indicator if indicator.a > 0.0 else rim.darkened(0.5))
+	if grip and rect.size.y >= 30.0:
+		for offset: float in [-4.0, 0.0, 4.0]:
+			var line: Rect2 = Rect2(rect.position + Vector2(4.0, rect.size.y * 0.5 + offset), Vector2(maxf(rect.size.x - 8.0, 1.0), 1.0))
+			RenderingServer.canvas_item_add_rect(canvas, line, shadow)
+			RenderingServer.canvas_item_add_rect(canvas, Rect2(line.position + Vector2(0, 1), line.size), rim)
 	if indicator.a > 0.0 and not ribs:
 		RenderingServer.canvas_item_add_rect(canvas, Rect2(rect.position + Vector2(10, 10), Vector2(3, maxf(rect.size.y - 20, 0))), indicator)
 

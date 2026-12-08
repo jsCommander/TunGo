@@ -1,0 +1,13 @@
+[configuration]
+
+entry_symbol = "tungo_library_init"
+compatibility_minimum = "4.4"
+reloadable = false
+
+[libraries]
+
+macos = "res://native/bin/libtungo_ipc.macos.dylib"
+linux.x86_64 = "res://native/bin/libtungo_ipc.linux.x86_64.so"
+windows.x86_64 = "res://native/bin/tungo_ipc.windows.x86_64.dll"
+android.arm64 = "res://native/bin/libtungo_ipc.android.arm64.so"
+android.x86_64 = "res://native/bin/libtungo_ipc.android.x86_64.so"

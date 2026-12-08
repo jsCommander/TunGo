@@ -3,7 +3,7 @@ package app
 
 import "time"
 
-const Version = "0.1.0"
+const Version = "0.3.0"
 
 type ProfileInfo struct {
 	ID        string `json:"id"`
@@ -37,9 +37,13 @@ type Snapshot struct {
 }
 
 type LogEntry struct {
-	Time    string `json:"time"`
-	Level   string `json:"level"`
-	Message string `json:"message"`
+	Time        string `json:"time"`
+	Level       string `json:"level"`
+	Source      string `json:"source"`
+	Component   string `json:"component,omitempty"`
+	Message     string `json:"message"`
+	ProfileName string `json:"profile_name,omitempty"`
+	SessionID   string `json:"session_id,omitempty"`
 }
 
 type View struct {
@@ -47,10 +51,11 @@ type View struct {
 	Profiles []ProfileInfo `json:"profiles"`
 	Snapshot Snapshot      `json:"snapshot"`
 	Logs     []LogEntry    `json:"logs"`
+	Routing  RoutingView   `json:"routing"`
 }
 
 func operationError(code, message string) *VpnError { return &VpnError{code, message} }
 
 func logEntry(level, message string) LogEntry {
-	return LogEntry{time.Now().Format("15:04:05"), level, message}
+	return LogEntry{Time: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), Level: level, Source: "SERVICE", Message: message}
 }

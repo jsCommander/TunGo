@@ -131,6 +131,71 @@ type fixtureSession struct {
 	failure error
 }
 
+type sessionFunc func(context.Context, clientconfig.Configuration, func(Snapshot)) error
+
+func (f sessionFunc) Run(ctx context.Context, configuration clientconfig.Configuration, update func(Snapshot)) error {
+	return f(ctx, configuration, update)
+}
+
+func TestJournalIdentifiesSessionAndSeparatesRequestsFromConfirmedResults(t *testing.T) {
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err := store.Import("Journal fixture", fixtureJSON(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, cleanup := make(chan struct{}), make(chan struct{})
+	session := sessionFunc(func(ctx context.Context, _ clientconfig.Configuration, update func(Snapshot)) error {
+		update(Snapshot{State: "connected"})
+		update(Snapshot{State: "connected", Stats: Stats{RXBytes: 42}})
+		close(started)
+		<-ctx.Done()
+		<-cleanup
+		return nil
+	})
+	service := NewService(store, session, func() {})
+	defer service.Close()
+	if err := service.Connect(profile.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		close(cleanup)
+		t.Fatal("session did not start")
+	}
+	view := service.View()
+	if len(view.Logs) != 3 || len(service.View().Logs) != 3 {
+		close(cleanup)
+		t.Fatal("statistics or reading the view duplicated connection logs")
+	}
+	for _, entry := range view.Logs[1:] {
+		if entry.ProfileName != profile.Name || entry.SessionID != view.Snapshot.SessionID || entry.SessionID == "" {
+			close(cleanup)
+			t.Fatal("journal entry is not associated with its profile and session")
+		}
+		if _, err := time.Parse(time.RFC3339Nano, entry.Time); err != nil {
+			close(cleanup)
+			t.Fatal("journal timestamps must include the date")
+		}
+	}
+	service.Disconnect()
+	service.Disconnect()
+	view = service.View()
+	if len(view.Logs) != 4 || view.Snapshot.State != "disconnecting" {
+		close(cleanup)
+		t.Fatal("a repeated stop should not duplicate the pending-cleanup entry")
+	}
+	close(cleanup)
+	service.Close()
+	view = service.View()
+	if len(view.Logs) != 5 || view.Snapshot.State != "disconnected" || view.Logs[4].SessionID != view.Logs[1].SessionID {
+		t.Fatal("confirmed cleanup must finish the same session's journal")
+	}
+}
+
 func (f fixtureSession) Run(ctx context.Context, _ clientconfig.Configuration, update func(Snapshot)) error {
 	close(f.started)
 	update(Snapshot{State: "connected", Addresses: []string{"10.42.0.2"}, Stats: Stats{RXBytes: 42}})
@@ -205,6 +270,9 @@ func TestCleanupFailureIsNotReportedAsSuccessfulDisconnect(t *testing.T) {
 	s.Close()
 	if snapshot := s.View().Snapshot; snapshot.State != "error" || snapshot.Error == nil || snapshot.Error.Code != "cleanup" {
 		t.Fatal("cleanup error hidden")
+	}
+	if err := s.Connect(info.ID); err == nil {
+		t.Fatal("a new session must not start after unconfirmed cleanup")
 	}
 }
 

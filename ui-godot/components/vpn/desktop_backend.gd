@@ -1,5 +1,9 @@
 class_name DesktopBackend extends Node
 
+# --- Constants ---
+
+const API_VERSION: int = 1
+
 # --- Signals ---
 
 signal view_received(view: VpnView)
@@ -8,118 +12,117 @@ signal closed
 
 # --- State ---
 
-var _pipe: FileAccess
-var _stderr: FileAccess
-var _pid: int = -1
+var _native: RefCounted
 var _next_id: int = 0
-var _buffer: PackedByteArray = PackedByteArray()
-var _outgoing: Array[PackedByteArray] = []
 var _closing: bool = false
 
 # --- Lifecycle ---
 
 func _process(_delta: float) -> void:
-	if _pipe == null:
+	if _native == null:
 		return
-	# Writes at most PIPE_BUF bytes are atomic even for nonblocking Unix pipes.
-	# Larger JSON imports are queued, never silently truncated or sent on the UI thread.
-	for _chunk: int in 32:
-		if _outgoing.is_empty() or not _pipe.store_buffer(_outgoing[0]):
+	for _event: int in 32:
+		var event: Dictionary = _native.call("poll")
+		if event.is_empty():
 			break
-		_outgoing.pop_front()
-	var chunk: PackedByteArray = _pipe.get_buffer(65536)
-	_buffer.append_array(chunk)
-	var newline: int = _buffer.find(10)
-	while newline >= 0:
-		var line: String = _buffer.slice(0, newline).get_string_from_utf8()
-		_buffer = _buffer.slice(newline + 1)
-		_receive(line)
-		if _pipe == null:
-			return
-		newline = _buffer.find(10)
-	if _stderr != null:
-		# The broker's typed channel is the only UI diagnostic source.
-		_stderr.get_buffer(65536)
-	if _pid > 0 and not OS.is_process_running(_pid):
-		_release()
-		if not _closing:
-			operation_completed.emit(0, "Сетевой процесс недоступен. Перезапустите приложение.")
-		closed.emit()
+		if event.has("view"):
+			view_received.emit(VpnView.from_wire(event["view"]))
+		if event["completed"]:
+			var message: String = event["error"]["message"] if event.has("error") else ""
+			operation_completed.emit(event["id"], message)
+		if event["closed"]:
+			_native = null
+			closed.emit()
+			break
 
 
 func _exit_tree() -> void:
-	# EOF makes the broker cancel the worker and wait for network cleanup.
-	_release()
+	if _native != null:
+		_native.call("shutdown")
+		_native = null
 
 # --- Public ---
 
-func start(executable: String, fixture_directory: String = "") -> void:
-	var arguments: PackedStringArray = []
-	if not fixture_directory.is_empty():
-		arguments = ["--test-profile", "--fixture-root", fixture_directory]
-	var process: Dictionary = OS.execute_with_pipe(executable, arguments, false)
-	if process.is_empty():
-		operation_completed.emit(0, "Не удалось запустить встроенный VPN-компонент.")
+func start(worker_executable: String, fixture_directory: String = "") -> void:
+	assert(_native == null, "DesktopBackend.start must be called once per instance")
+	if not ClassDB.class_exists("TunGoNative"):
+		operation_completed.emit(0, "Отсутствует нативный мост TunGo. Соберите библиотеку GDExtension.")
+		closed.emit()
 		return
-	_pipe = process["stdio"]
-	_stderr = process["stderr"]
-	_pid = process["pid"]
+	_native = ClassDB.instantiate("TunGoNative") as RefCounted
+	if int(_native.call("api_version")) != API_VERSION:
+		_native = null
+		operation_completed.emit(0, "Несовместимая версия нативного моста TunGo.")
+		closed.emit()
+		return
+	var test_profile: bool = OS.get_cmdline_user_args().has("--test-profile")
+	var opened: bool = _native.call("open", worker_executable, fixture_directory, test_profile)
+	assert(opened, "TunGoNative.open rejected a fresh native instance")
 
 
-func request(method: String, parameters: Dictionary = {}) -> int:
-	_next_id += 1
-	if _pipe == null:
-		operation_completed.emit(_next_id, "VPN-компонент не запущен.")
-		return _next_id
-	var message: Dictionary = parameters.duplicate()
-	message["id"] = _next_id
-	message["method"] = method
-	var wire: PackedByteArray = (JSON.stringify(message) + "\n").to_utf8_buffer()
-	if wire.size() >= 2 * 1024 * 1024:
-		operation_completed.emit(_next_id, "Слишком большой запрос импорта. Максимальный размер профиля — 1 МиБ.")
-		return _next_id
-	for offset: int in range(0, wire.size(), 512):
-		_outgoing.append(wire.slice(offset, mini(offset + 512, wire.size())))
-	return _next_id
+func import_profile(content: String, profile_name: String = "") -> int:
+	var id: int = _request_id()
+	if _available(id):
+		_accept(id, _native.call("import_profile", id, profile_name, content))
+	return id
+
+
+func import_file(path: String, profile_name: String = "") -> int:
+	var id: int = _request_id()
+	if _available(id):
+		_accept(id, _native.call("import_file", id, profile_name, path))
+	return id
+
+
+func delete_profile(profile_id: String) -> int:
+	var id: int = _request_id()
+	if _available(id):
+		_accept(id, _native.call("delete_profile", id, profile_id))
+	return id
+
+
+func connect_profile(profile_id: String) -> int:
+	var id: int = _request_id()
+	if _available(id):
+		_accept(id, _native.call("connect_profile", id, profile_id))
+	return id
+
+
+func disconnect_profile() -> int:
+	var id: int = _request_id()
+	if _available(id):
+		_accept(id, _native.call("disconnect", id))
+	return id
+
+
+func clear_logs() -> int:
+	var id: int = _request_id()
+	if _available(id):
+		_accept(id, _native.call("clear_logs", id))
+	return id
 
 
 func shutdown() -> void:
 	_closing = true
-	if _pipe == null:
+	if _native == null:
 		closed.emit()
 	else:
-		request("shutdown")
+		_native.call("shutdown")
 
 # --- Private ---
 
-func _receive(line: String) -> void:
-	var parsed: Variant = JSON.parse_string(line)
-	if not parsed is Dictionary:
-		operation_completed.emit(0, "Повреждено сообщение VPN-компонента.")
-		return
-	var message: Dictionary = parsed
-	if message.has("view"):
-		var view: Dictionary = message["view"]
-		if not view.has_all(["profiles", "snapshot", "logs"]) or not view["snapshot"].has("state") or not Constants.STATES.has(view["snapshot"]["state"]):
-			operation_completed.emit(0, "Несовместимая версия VPN-компонента.")
-			return
-		view_received.emit(VpnView.from_wire(view))
-	var error: String = ""
-	if message.has("error"):
-		error = message["error"]["message"]
-	if message.has("id") or not error.is_empty():
-		operation_completed.emit(int(message.get("id", 0)), error)
-	if message.get("event", "") == "closed":
-		_release()
-		closed.emit()
+func _request_id() -> int:
+	_next_id += 1
+	return _next_id
 
 
-func _release() -> void:
-	if _pipe != null:
-		_pipe.close()
-		_pipe = null
-	if _stderr != null:
-		_stderr.close()
-		_stderr = null
-	_pid = -1
-	_outgoing.clear()
+func _available(id: int) -> bool:
+	if _native == null or _closing:
+		operation_completed.emit(id, "VPN-компонент не запущен или завершает работу.")
+		return false
+	return true
+
+
+func _accept(id: int, accepted: bool) -> void:
+	if not accepted:
+		operation_completed.emit(id, "VPN-компонент занят. Повторите действие после завершения текущих операций.")

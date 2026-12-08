@@ -47,7 +47,7 @@ static func duration(stats: ConnectionStats) -> String:
 
 
 static func profile_signature(view: VpnView, selected_id: String) -> String:
-	var fields: PackedStringArray = [selected_id, str(view.snapshot.state), view.snapshot.active_profile_id]
+	var fields: PackedStringArray = [selected_id, str(view.snapshot.state), view.snapshot.active_profile_id, str(view.synchronized)]
 	for profile: ProfileInfo in view.profiles:
 		fields.append_array([profile.id, profile.name, profile.endpoint])
 	return JSON.stringify(fields)

@@ -34,6 +34,12 @@ func _configure() -> void:
 	set_color("background", "App", background)
 	set_color("text", "App", text)
 	set_color("muted", "App", muted)
+	set_color("log_ui", "App", Color("225ba5") if light else Color("84b9ff"))
+	set_color("log_core", "App", Color("216b4b") if light else Color("83d6ae"))
+	set_color("log_service", "App", Color("6d3e99") if light else Color("c9abef"))
+	set_color("log_ipc", "App", Color("805016") if light else Color("e7b77f"))
+	set_color("log_warn", "App", Color("895600") if light else Color("ffd277"))
+	set_color("log_error", "App", Color("a52832") if light else Color("ff8585"))
 	set_color("steel", "Industrial", steel)
 	set_color("slot", "Industrial", Color("64717b") if light else Color("0d1318"))
 	set_color("selection", "Industrial", Color("725514") if light else Color("f1cb50"))
@@ -53,6 +59,15 @@ func _configure() -> void:
 	surface.set("borderless", true)
 	set_stylebox("surface", "Industrial", surface)
 	set_stylebox("panel", "PanelContainer", surface)
+	for index: int in 4:
+		var variation: String = ["AlertInfo", "AlertSuccess", "AlertWarning", "AlertError"][index]
+		var accent: Color = [Color("225ba5"), Color("216b4b"), Color("895600"), Color("a52832")][index] if light else [Color("84b9ff"), Color("83d6ae"), Color("ffd277"), Color("ff8585")][index]
+		var alert: StyleBoxFlat = _flat(background.lerp(accent, 0.12), 12, 8, 8, 8)
+		alert.border_width_left = 4
+		alert.border_color = accent
+		alert.set_corner_radius_all(7)
+		set_type_variation(variation, "PanelContainer")
+		set_stylebox("panel", variation, alert)
 	set_stylebox("header", "Industrial", _metal(face.darkened(0.2), high, steel.darkened(0.2), shadow, 10, 0, Vector4.ZERO))
 	var normal: StyleBox = _metal(face, high, steel, shadow, 9, 3, Vector4(16, 12, 16, 12))
 	var hover: StyleBox = _metal(face.lightened(0.1), high.lightened(0.15), steel.lightened(0.2), shadow, 9, 3, Vector4(16, 12, 16, 12))
@@ -63,7 +78,7 @@ func _configure() -> void:
 	focus.border_color = Color("ebcf76") if not light else Color("725514")
 	focus.set_corner_radius_all(8)
 	focus.corner_detail = 1
-	for control: String in ["Button", "OptionButton", "MenuButton", "CheckButton"]:
+	for control: String in ["Button", "OptionButton", "MenuButton", "CheckButton", "CheckBox"]:
 		set_stylebox("normal", control, normal)
 		set_stylebox("hover", control, hover)
 		set_stylebox("pressed", control, pressed)
@@ -75,6 +90,16 @@ func _configure() -> void:
 		set_color("font_pressed_color", control, text)
 		set_color("font_hover_pressed_color", control, text)
 		set_color("font_disabled_color", control, muted)
+	set_type_variation("IconButton", "Button")
+	for state: String in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		var icon_button: StyleBox = get_stylebox(state, "Button").duplicate() as StyleBox
+		_margins(icon_button, Vector4(8, 8, 8, 8))
+		set_stylebox(state, "IconButton", icon_button)
+	set_type_variation("CompactMenuButton", "MenuButton")
+	for state: String in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		var compact: StyleBox = get_stylebox(state, "MenuButton").duplicate() as StyleBox
+		_margins(compact, Vector4(6, 8, 6, 8))
+		set_stylebox(state, "CompactMenuButton", compact)
 	set_constant("arrow_margin", "OptionButton", 12)
 	set_stylebox("separator", "HSeparator", _flat(steel.darkened(0.4), 0, 1, 0, 1))
 	set_type_variation("NavButton", "Button")
@@ -91,19 +116,40 @@ func _configure() -> void:
 	set_stylebox("hover_pressed", "NavButton", selected)
 	set_color("font_pressed_color", "NavButton", Color("ffe390") if not light else Color("4d3c0a"))
 	set_color("font_hover_pressed_color", "NavButton", Color("ffe390") if not light else Color("4d3c0a"))
+	set_type_variation("BottomNavButton", "Button")
+	var bottom_idle: StyleBoxEmpty = StyleBoxEmpty.new()
+	_margins(bottom_idle, Vector4(8, 4, 8, 4))
+	var bottom_selected: StyleBox = selected.duplicate() as StyleBox
+	bottom_selected.set("ribs", false)
+	bottom_selected.set("indicator", Color.TRANSPARENT)
+	_margins(bottom_selected, Vector4(8, 4, 8, 4))
+	set_stylebox("normal", "BottomNavButton", bottom_idle)
+	set_stylebox("hover", "BottomNavButton", bottom_selected)
+	set_stylebox("pressed", "BottomNavButton", bottom_selected)
+	set_stylebox("hover_pressed", "BottomNavButton", bottom_selected)
 	set_type_variation("PowerButton", "Button")
 	set_font("font", "PowerButton", BOLD)
 	set_font_size("font_size", "PowerButton", 20)
+	set_stylebox("focus", "PowerButton", StyleBoxEmpty.new())
 	var red: StyleBox = _metal(Color("ed293a"), Color("ff5367"), Color("ff8290"), Color("53141c"), 18, 7, Vector4(22, 20, 22, 20))
 	var red_hover: StyleBox = _metal(Color("f33c49"), Color("ff6978"), Color("ffacb4"), Color("53141c"), 18, 7, Vector4(22, 20, 22, 20))
-	var green: StyleBox = _metal(Color("28755b"), Color("49a583"), Color("83c6a7"), Color("132e23"), 18, 2, Vector4(22, 22, 22, 18))
-	set_stylebox("normal", "PowerButton", red)
-	set_stylebox("hover", "PowerButton", red_hover)
-	set_stylebox("disabled", "PowerButton", red)
-	set_stylebox("pressed", "PowerButton", green)
-	set_stylebox("hover_pressed", "PowerButton", green)
+	var red_pressed: StyleBox = _metal(Color("cf2031"), Color("ed293a"), Color("ff8290"), Color("53141c"), 18, 2, Vector4(22, 22, 22, 18))
+	var green: StyleBox = _metal(Color("28755b"), Color("49a583"), Color("83c6a7"), Color("132e23"), 18, 7, Vector4(22, 20, 22, 20))
+	var green_hover: StyleBox = _metal(Color("2f8666"), Color("55b591"), Color("96d9b8"), Color("132e23"), 18, 7, Vector4(22, 20, 22, 20))
+	var green_pressed: StyleBox = _metal(Color("215f49"), Color("28755b"), Color("83c6a7"), Color("132e23"), 18, 2, Vector4(22, 22, 22, 18))
+	set_stylebox("normal", "PowerButton", green)
+	set_stylebox("hover", "PowerButton", green_hover)
+	set_stylebox("disabled", "PowerButton", green_pressed)
+	set_stylebox("pressed", "PowerButton", green_pressed)
+	set_stylebox("hover_pressed", "PowerButton", green_pressed)
 	for state: String in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_disabled_color"]:
 		set_color(state, "PowerButton", Color.WHITE)
+	set_type_variation("DisconnectButton", "PowerButton")
+	set_stylebox("normal", "DisconnectButton", red)
+	set_stylebox("hover", "DisconnectButton", red_hover)
+	set_stylebox("disabled", "DisconnectButton", red_pressed)
+	set_stylebox("pressed", "DisconnectButton", red_pressed)
+	set_stylebox("hover_pressed", "DisconnectButton", red_pressed)
 	var well: StyleBox = _metal(face.darkened(0.32), face, steel.darkened(0.2), shadow, 7, 0, Vector4(12, 12, 12, 12))
 	well.set("recessed", true)
 	for control: String in ["LineEdit", "TextEdit", "PopupMenu"]:
@@ -114,6 +160,10 @@ func _configure() -> void:
 	set_color("background_color", "TextEdit", Color.TRANSPARENT)
 	set_stylebox("read_only", "TextEdit", well)
 	set_color("font_readonly_color", "TextEdit", text)
+	var log_well: StyleBox = _metal(Color("edf2f5"), Color("e2e8ec"), steel, shadow, 7, 0, Vector4(12, 12, 12, 12)) if light else well
+	log_well.set("recessed", not light)
+	set_stylebox("normal", "RichTextLabel", log_well)
+	set_color("default_color", "RichTextLabel", text)
 	set_color("font_color", "LinkButton", text)
 	set_color("font_hover_color", "LinkButton", Color("bda357") if light else Color("f1cb50"))
 	set_stylebox("hover", "PopupMenu", selected)
@@ -124,13 +174,28 @@ func _configure() -> void:
 	_margins(toggle_empty, Vector4(0, 4, 0, 4))
 	for state: String in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
 		set_stylebox(state, "CheckButton", toggle_empty)
+	var checkbox_space: ImageTexture = ImageTexture.create_from_image(Image.create(30, 30, false, Image.FORMAT_RGBA8))
+	for icon: String in ["checked", "unchecked", "checked_disabled", "unchecked_disabled"]:
+		set_icon(icon, "CheckBox", checkbox_space)
+	for state: String in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		set_stylebox(state, "CheckBox", toggle_empty)
 	set_stylebox("switch_track", "Industrial", _metal(face.darkened(0.5), face.darkened(0.5), steel.darkened(0.3), shadow, 8, 0, Vector4.ZERO))
 	set_stylebox("switch_off", "Industrial", _metal(face, high, steel, shadow, 5, 1, Vector4.ZERO))
 	set_stylebox("switch_on", "Industrial", _metal(Color("958043"), Color("d1b65b"), Color("e3cd80"), shadow, 5, 1, Vector4.ZERO))
-	set_stylebox("scroll", "VScrollBar", _flat(face.darkened(0.4), 2, 2, 2, 2))
-	set_stylebox("grabber", "VScrollBar", _flat(steel, 3, 12, 3, 12))
-	set_stylebox("grabber_highlight", "VScrollBar", _flat(steel.lightened(0.2), 3, 12, 3, 12))
-	set_stylebox("grabber_pressed", "VScrollBar", _flat(steel.lightened(0.3), 3, 12, 3, 12))
+	var rail: StyleBoxLine = StyleBoxLine.new()
+	rail.vertical = true
+	rail.thickness = 2
+	rail.color = steel.darkened(0.35) if light else face.lightened(0.18)
+	_margins(rail, Vector4(7, 0, 7, 0))
+	set_stylebox("scroll", "VScrollBar", rail)
+	set_stylebox("scroll_focus", "VScrollBar", rail)
+	for state: String in ["grabber", "grabber_highlight", "grabber_pressed"]:
+		var thumb: StyleBox = _metal(face.lightened(0.08) if state == "grabber" else face.lightened(0.22), high, steel, shadow, 3, 0, Vector4(7, 22, 7, 22))
+		thumb.set("grip", true)
+		set_stylebox(state, "VScrollBar", thumb)
+	var no_arrow: ImageTexture = ImageTexture.create_from_image(Image.create(1, 1, false, Image.FORMAT_RGBA8))
+	for icon: String in ["increment", "increment_highlight", "increment_pressed", "decrement", "decrement_highlight", "decrement_pressed"]:
+		set_icon(icon, "VScrollBar", no_arrow)
 
 
 func _flat(color: Color, left: float, top: float, right: float, bottom: float) -> StyleBoxFlat:

@@ -19,6 +19,10 @@ type Configuration struct {
 	X25519PublicKey []byte            `json:"X25519PublicKey"`
 	Protocol        settings.Protocol `json:"Protocol"`
 
+	// WSSRootCA optionally restricts destination TLS trust to these PEM CA
+	// certificates. It never changes system trust or HTTPS proxy authentication.
+	WSSRootCA string `json:"WSSRootCA,omitempty"`
+
 	// Client identity for Noise IK handshake.
 	// ClientPublicKey MUST match the PublicKey in server's AllowedPeers entry.
 	ClientPublicKey []byte `json:"ClientPublicKey"`

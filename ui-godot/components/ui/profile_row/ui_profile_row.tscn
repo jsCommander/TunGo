@@ -28,6 +28,7 @@ text_overrun_behavior = 3
 
 [node name="Select" type="Button" parent="Row"]
 unique_name_in_owner = true
+mouse_filter = 1
 layout_mode = 2
 text = "Выбрать"
 

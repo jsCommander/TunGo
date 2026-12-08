@@ -16,8 +16,10 @@ import (
 	"net/url"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 	"tungo/internal/config/settings"
+	"tungo/internal/platform/socketpolicy"
 	"tungo/internal/protocol/chacha20"
 	"tungo/internal/protocol/chacha20/tcp"
 	"tungo/internal/protocol/chacha20/udp"
@@ -74,7 +76,7 @@ func (c *Client) connect(
 			}
 			rwc, crypto, rekey, err := c.handshake(connectCtx, conn, active.Protocol)
 			if err != nil {
-				errs = append(errs, err)
+				errs = append(errs, atConnectionStage(StageVPNHandshake, err))
 				continue
 			}
 			return rwc, crypto, rekey, nil
@@ -97,13 +99,17 @@ func (c *Client) connect(
 			}
 			rwc, crypto, rekey, err := c.handshake(connectCtx, conn, active.Protocol)
 			if err != nil {
-				errs = append(errs, err)
+				errs = append(errs, atConnectionStage(StageVPNHandshake, err))
 				continue
 			}
 			return rwc, crypto, rekey, nil
 
 		}
 	case settings.WS, settings.WSS:
+		profileRoots, err := active.WSSRootCAs()
+		if err != nil {
+			return nil, nil, nil, atConnectionStage(StageTLS, err)
+		}
 		scheme := "ws"
 		if active.Protocol == settings.WSS {
 			scheme = "wss"
@@ -123,14 +129,14 @@ func (c *Client) connect(
 			connectCtx, cancel := context.WithDeadline(ctx, deadline)
 			defer cancel()
 			endpoint := net.JoinHostPort(host, strconv.Itoa(active.WSSettings.Port))
-			conn, err := dialWS(connectCtx, ctx, scheme, endpoint, active.WSSettings.Server.Domain)
+			conn, err := dialWS(connectCtx, ctx, scheme, endpoint, active.WSSettings.Server.Domain, profileRoots)
 			if err != nil {
 				errs = append(errs, err)
 				continue
 			}
 			rwc, crypto, rekey, err := c.handshake(connectCtx, conn, active.Protocol)
 			if err != nil {
-				errs = append(errs, err)
+				errs = append(errs, atConnectionStage(StageVPNHandshake, err))
 				continue
 			}
 			return rwc, crypto, rekey, nil
@@ -253,10 +259,10 @@ func dialTCP(
 	ctx context.Context,
 	endpoint string,
 ) (net.Conn, error) {
-	dialer := &net.Dialer{}
+	dialer := socketpolicy.Dialer()
 	conn, err := dialer.DialContext(ctx, "tcp", endpoint)
 	if err != nil {
-		return nil, err
+		return nil, atConnectionStage(StageDial, err)
 	}
 
 	if tcp, ok := conn.(*net.TCPConn); ok {
@@ -276,10 +282,10 @@ func dialUDP(
 	ctx context.Context,
 	endpoint string,
 ) (net.Conn, error) {
-	dialer := &net.Dialer{}
+	dialer := socketpolicy.Dialer()
 	conn, err := dialer.DialContext(ctx, "udp", endpoint)
 	if err != nil {
-		return nil, err
+		return nil, atConnectionStage(StageDial, err)
 	}
 	return conn, nil
 }
@@ -287,7 +293,12 @@ func dialUDP(
 func dialWS(
 	establishCtx, connCtx context.Context,
 	scheme, endpoint, serverName string,
+	profileRoots *x509.CertPool,
 ) (net.Conn, error) {
+	// net/http may replace a dial/TLS error with the request's deadline error.
+	// Retain the active stage even when that lower-level cause is discarded.
+	var stage atomic.Uint32
+	establishCtx = context.WithValue(establishCtx, connectionStageKey{}, &stage)
 	webSocketURL := fmt.Sprintf("%s://%s/ws", scheme, endpoint)
 	identityEndpoint := endpoint
 	if serverName != "" {
@@ -308,7 +319,7 @@ func dialWS(
 		remoteMu   sync.Mutex
 		remoteAddr net.Addr
 	)
-	dialer := &net.Dialer{}
+	dialer := socketpolicy.Dialer()
 	transport := cloneDefaultTransport()
 	defer transport.CloseIdleConnections()
 	if proxyForRequest := transport.Proxy; proxyForRequest != nil && identityEndpoint != endpoint {
@@ -324,13 +335,15 @@ func dialWS(
 		}
 	}
 	transport.DialContext = func(ctx context.Context, network, target string) (net.Conn, error) {
+		setConnectionStage(ctx, StageDial)
 		conn, err := dialer.DialContext(ctx, network, target)
 		if err != nil {
-			return nil, err
+			return nil, atConnectionStage(StageDial, err)
 		}
 		remoteMu.Lock()
 		remoteAddr = conn.RemoteAddr()
 		remoteMu.Unlock()
+		setConnectionStage(ctx, StageWebSocket)
 		return conn, nil
 	}
 	if scheme == "ws" && identityEndpoint != endpoint && transport.Proxy != nil {
@@ -355,6 +368,7 @@ func dialWS(
 			remoteMu.Lock()
 			remoteAddr = conn.RemoteAddr()
 			remoteMu.Unlock()
+			setConnectionStage(ctx, StageWebSocket)
 			return conn, nil
 		}
 	}
@@ -372,7 +386,7 @@ func dialWS(
 		httpTransport := transport.Clone()
 		defer httpTransport.CloseIdleConnections()
 		httpTransport.DialTLSContext = func(ctx context.Context, network, target string) (net.Conn, error) {
-			conn, err := dialTLSForWebSocket(ctx, network, target, nil, roots, "")
+			conn, err := dialTLSForWebSocket(ctx, network, target, nil, roots, roots, "")
 			if err != nil {
 				return nil, err
 			}
@@ -394,10 +408,14 @@ func dialWS(
 				}
 			}
 			tlsServerName := ""
+			destinationRoots := roots
 			if target == endpoint {
 				tlsServerName = serverName
+				if profileRoots != nil {
+					destinationRoots = profileRoots
+				}
 			}
-			conn, err := dialTLSForWebSocket(ctx, network, target, proxyURL, roots, tlsServerName)
+			conn, err := dialTLSForWebSocket(ctx, network, target, proxyURL, destinationRoots, roots, tlsServerName)
 			if err != nil {
 				return nil, err
 			}
@@ -407,7 +425,15 @@ func dialWS(
 			return conn, nil
 		}
 	}
-	opts := &websocket.DialOptions{HTTPClient: &http.Client{Transport: transport}}
+	httpClient := &http.Client{Transport: transport}
+	if profileRoots != nil {
+		// A private-CA profile authenticates this endpoint only. Do not follow
+		// redirects to a different authority or downgrade to unencrypted WS.
+		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return errors.New("redirects are not allowed with WSSRootCA")
+		}
+	}
+	opts := &websocket.DialOptions{HTTPClient: httpClient}
 	if identityEndpoint != endpoint {
 		opts.Host = identityEndpoint
 	}
@@ -416,7 +442,7 @@ func dialWS(
 		_ = resp.Body.Close()
 	}
 	if err != nil {
-		return nil, err
+		return nil, atConnectionStage(ConnectionStage(stage.Load()), err)
 	}
 
 	wrapped, wrapErr := tcptransport.NewFramedConn(
@@ -430,7 +456,7 @@ func dialWS(
 	return wrapped, nil
 }
 
-func dialTLSForWebSocket(ctx context.Context, network, target string, proxyURL *url.URL, roots *x509.CertPool, serverName string) (net.Conn, error) {
+func dialTLSForWebSocket(ctx context.Context, network, target string, proxyURL *url.URL, roots, proxyRoots *x509.CertPool, serverName string) (net.Conn, error) {
 	host, _, err := net.SplitHostPort(target)
 	if err != nil {
 		return nil, err
@@ -438,7 +464,7 @@ func dialTLSForWebSocket(ctx context.Context, network, target string, proxyURL *
 	if serverName != "" {
 		host = serverName
 	}
-	raw, err := dialWebSocketTunnel(ctx, network, target, proxyURL, roots)
+	raw, err := dialWebSocketTunnel(ctx, network, target, proxyURL, proxyRoots)
 	if err != nil {
 		return nil, err
 	}
@@ -447,9 +473,11 @@ func dialTLSForWebSocket(ctx context.Context, network, target string, proxyURL *
 
 // dialWebSocketTunnel returns a stream to the destination, before its TLS handshake.
 func dialWebSocketTunnel(ctx context.Context, network, target string, proxyURL *url.URL, roots *x509.CertPool) (net.Conn, error) {
-	dialer := &net.Dialer{}
+	setConnectionStage(ctx, StageDial)
+	dialer := socketpolicy.Dialer()
 	if proxyURL == nil {
-		return dialer.DialContext(ctx, network, target)
+		conn, err := dialer.DialContext(ctx, network, target)
+		return conn, atConnectionStage(StageDial, err)
 	}
 	host := proxyURL.Hostname()
 	// Match net/http's IDNA lookup policy, retaining ASCII names and IP literals.
@@ -472,7 +500,8 @@ func dialWebSocketTunnel(ctx context.Context, network, target string, proxyURL *
 		if err != nil {
 			return nil, err
 		}
-		return socks.(proxy.ContextDialer).DialContext(ctx, network, target)
+		conn, err := socks.(proxy.ContextDialer).DialContext(ctx, network, target)
+		return conn, atConnectionStage(StageDial, err)
 	case "", "http":
 		defaultPort = "80"
 	case "https":
@@ -486,7 +515,7 @@ func dialWebSocketTunnel(ctx context.Context, network, target string, proxyURL *
 	}
 	conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(host, port))
 	if err != nil {
-		return nil, err
+		return nil, atConnectionStage(StageDial, err)
 	}
 	if proxyURL.Scheme == "https" {
 		conn, err = handshakeWebSocketTLS(ctx, conn, host, roots)
@@ -545,6 +574,7 @@ func connectWebSocketProxy(ctx context.Context, conn net.Conn, target string, pr
 
 // handshakeWebSocketTLS takes ownership of raw and closes it on failure.
 func handshakeWebSocketTLS(ctx context.Context, raw net.Conn, host string, roots *x509.CertPool) (net.Conn, error) {
+	setConnectionStage(ctx, StageTLS)
 	conn := utls.UClient(raw, &utls.Config{
 		ServerName: host,
 		RootCAs:    roots,
@@ -552,7 +582,7 @@ func handshakeWebSocketTLS(ctx context.Context, raw net.Conn, host string, roots
 
 	if err := conn.BuildHandshakeState(); err != nil {
 		_ = raw.Close()
-		return nil, err
+		return nil, atConnectionStage(StageTLS, err)
 	}
 
 	// WebSocket Upgrade and proxy CONNECT use HTTP/1.1, with no ALPS settings.
@@ -570,14 +600,15 @@ func handshakeWebSocketTLS(ctx context.Context, raw net.Conn, host string, roots
 
 	if err := conn.HandshakeContext(ctx); err != nil {
 		_ = raw.Close()
-		return nil, err
+		return nil, atConnectionStage(StageTLS, err)
 	}
 
 	if protocol := conn.ConnectionState().NegotiatedProtocol; protocol != "" && protocol != "http/1.1" {
 		_ = conn.Close()
-		return nil, fmt.Errorf("unexpected negotiated ALPN: %q", protocol)
+		return nil, atConnectionStage(StageTLS, fmt.Errorf("unexpected negotiated ALPN: %q", protocol))
 	}
 
+	setConnectionStage(ctx, StageWebSocket)
 	return conn, nil
 }
 

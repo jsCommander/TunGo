@@ -32,10 +32,13 @@
 | Path | Responsibility |
 | --- | --- |
 | `src/` | Go module: existing VPN core, CLI/TUI and desktop platform implementations. |
-| `src/mobile/` | Reserved for the Go API exposed to mobile applications. |
-| `src/cmd/desktop-helper/` | Reserved for the desktop process and local GUI control interface. |
+| `src/internal/localapi/` | Shared binary local commands, replies and state events. |
+| `src/cmd/ui-backend/` | Independent user-level desktop backend and profile store. |
+| `src/cmd/android-library/` | Go/JNI backend hosted by the Android VPN service. |
+| `src/cmd/desktop-worker/` | Privileged network worker; no UI or profile-store API. |
 | `ui-godot/` | Godot project for the shared application interface. |
-| `platform/android/` | Reserved for the Kotlin Godot plugin and Android `VpnService`. |
+| `ui-godot/native/` | C IPC GDExtension, Godot Android plugin and Godot SDK headers. |
+| `platform/android/` | Native Android `VpnService`, TUN and foreground lifecycle. |
 | `.github/workflows/` | Existing Go checks and release workflows. |
 
 Run Go commands from `src/`. Open `ui-godot/project.godot` in Godot;

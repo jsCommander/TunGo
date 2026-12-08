@@ -5,7 +5,7 @@
 
 [node name="MascotStage" type="Control"]
 custom_minimum_size = Vector2(128, 104)
-size_flags_vertical = 3
+size_flags_vertical = 0
 mouse_filter = 2
 script = ExtResource("script")
 

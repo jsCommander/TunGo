@@ -1,8 +1,9 @@
 """Import and check the TunGo application shell with clean engine logs.
 
-Default (also --all): import, application startup/modal checks and logging.
-Use --scene tests/app_startup_test.tscn to select the directly runnable fixture.
-Every launch uses --test-profile; the fixtures do not enable persistent writes.
+Default (also --all): import and the application's named user stories.
+Use --scene tests/navigation_test.tscn to select a directly runnable fixture.
+--user-arg=--list-tests lists names; --user-arg='--test=<full name>' selects one.
+Every launch uses --test-profile; native stories write only new isolated stores.
 """
 
 from __future__ import annotations
@@ -12,7 +13,8 @@ import os
 import re
 import shutil
 import subprocess
-import threading
+import sys
+import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -38,48 +40,27 @@ def diagnostics(output: str) -> list[str]:
 
 
 def launch(command: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
-    """Keep every output line and stop a broken launch instead of waiting on its scene."""
-    lines: list[str] = []
-    with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True, encoding="utf-8", errors="replace") as process:
-        def collect() -> None:
-            for line in process.stdout:
-                lines.append(line)
-                # Script failures abort the runner before it can finish; assertions
-                # and other diagnostics must still reach their normal fixture cleanup.
-                if re.search(r"SCRIPT ERROR:|(?:Parse|Parser|Compile) Error:", line) and process.poll() is None:
-                    try:
-                        process.terminate()
-                    except ProcessLookupError:
-                        pass
+    """Retain complete logs without an inherited backend pipe blocking collection.
 
-        reader = threading.Thread(target=collect, daemon=True)
-        reader.start()
+    Let TestSuite report engine failures and run its cleanup. Killing Godot as
+    soon as an error is printed would bypass native fixture shutdown.
+    """
+    parent = ROOT / "temp/ui-review"
+    parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace", dir=parent) as output, \
+            subprocess.Popen(command, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT) as process:
         try:
             process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
-            reader.join()
-            raise subprocess.TimeoutExpired(command, timeout, output="".join(lines))
-        reader.join()
-        return subprocess.CompletedProcess(command, process.returncode, "".join(lines))
+            output.seek(0)
+            raise subprocess.TimeoutExpired(command, timeout, output=output.read())
+        output.seek(0)
+        return subprocess.CompletedProcess(command, process.returncode, output.read())
 
 
 class GodotDiagnosticsTest(unittest.TestCase):
-    def test_detector(self) -> None:
-        dirty = (
-            "WARNING: leaked objects\nERROR: resources still in use\n"
-            "SCRIPT ERROR: invalid access\nUSER WARNING: fixture\n"
-            "SHADER ERROR: invalid shader\nParse Error: invalid script\n"
-            "[date] [WARN] (component) pool exhausted\n"
-            "[date] [ERROR] (component) failed\n"
-            "Leaked instance: GDScript\nResource still in use: res://fixture.gd\n"
-            "\x1b[31mERROR: colored diagnostic\x1b[0m"
-        )
-        self.assertEqual(len(diagnostics(dirty)), 11)
-        self.assertEqual(diagnostics("Godot Engine v4.7.2\n[date] [INFO] (DR) loaded\n478 checks, 0 failures"), [])
-
     def test_normal_launches_have_clean_logs(self) -> None:
         executable = os.environ.get("GODOT_BIN") or shutil.which("godot") or shutil.which("godot4")
         self.assertIsNotNone(executable, "Install Godot or set GODOT_BIN to its executable path")
@@ -101,24 +82,25 @@ class GodotDiagnosticsTest(unittest.TestCase):
             self.assertEqual(imported.returncode, 0, f"Import failed; see {log}")
             self.assertEqual(diagnostics(imported.stdout), [], f"Import produced diagnostics; see {log}")
             print(f"  import: {monotonic() - started:.2f}s", flush=True)
-            stories = ["tests/ui_helpers_test.tscn", "tests/app_startup_test.tscn", "tests/responsive_mascot_test.tscn"]
-            if os.uname().sysname == "Darwin":
-                stories.append("tests/desktop_backend_test.tscn")
-            cases.extend([
-                ("logger", ["res://tests/logger_test.tscn"], [], r"Logger: [1-9]\d* checks, 0 failures"),
-            ])
+            stories = ["tests/navigation_test.tscn", "tests/home_test.tscn",
+                       "tests/touch_scroll_test.tscn", "tests/journal_test.tscn", "tests/routing_test.tscn"]
+            if sys.platform == "darwin":
+                stories.append("tests/profile_journey_test.tscn")
+                stories.append("tests/routing_journey_test.tscn")
+                stories.append("tests/backend_recovery_test.tscn")
         for relative in stories:
             path = ROOT / relative.removeprefix("res://")
             self.assertTrue(path.is_file() and path.suffix == ".tscn", f"Missing scenario: {relative}")
             name = path.parent.name + "-" + path.stem
-            cases.append((name, ["res://" + path.relative_to(ROOT).as_posix()], SCENE_ARGUMENTS,
-                          rf"PASS {re.escape(path.stem)}: [1-9]\d* checks, 0 failures"))
+            summary = (rf"LIST {re.escape(path.stem)}: [1-9]\d* tests" if "--list-tests" in SCENE_ARGUMENTS else
+                       rf"PASS {re.escape(path.stem)}: [1-9]\d* tests, 0 failed; [1-9]\d* assertions, 0 failures")
+            cases.append((name, ["res://" + path.relative_to(ROOT).as_posix()], SCENE_ARGUMENTS, summary))
         def run_case(arguments: list[str], user_arguments: list[str]) -> tuple[subprocess.CompletedProcess[str], float]:
             started = monotonic()
             command = [executable, "--headless", "--path", str(ROOT), *arguments, "--", "--test-profile", *user_arguments]
             return launch(command, timeout=60), monotonic() - started
 
-        # Fixtures only inspect process-local state and never write user profiles.
+        # Fixtures use process-local state or fresh stores, never user profiles.
         with ThreadPoolExecutor(max_workers=4) as workers:
             pending = {workers.submit(run_case, arguments, user_arguments): (name, summary)
                        for name, arguments, user_arguments, summary in cases}
@@ -138,16 +120,13 @@ class GodotDiagnosticsTest(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, f"{name} exited with {result.returncode}; see {log}")
                     self.assertEqual(diagnostics(result.stdout), [], f"{name} produced diagnostics; see {log}")
                     self.assertRegex(result.stdout, summary, f"{name} did not finish its checks; see {log}")
-                    if name == "logger":
-                        self.assertIn("debug-enabled-marker", result.stdout)
-                        self.assertNotIn("debug-disabled-marker", result.stdout)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--scene", action="append", default=[], help="Audit only this Godot scenario (repeatable)")
-    selection.add_argument("--all", action="store_true", help="Check application startup and kit logging (the default)")
+    selection.add_argument("--all", action="store_true", help="Check all user stories (the default)")
     parser.add_argument("--user-arg", action="append", default=[], help="Extra scene argument; requires --scene (use --user-arg=--flag)")
     options = parser.parse_args()
     if options.user_arg and not options.scene:

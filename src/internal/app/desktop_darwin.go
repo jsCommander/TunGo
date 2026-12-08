@@ -25,13 +25,7 @@ import (
 	"tungo/internal/trafficstats"
 )
 
-type DesktopSession struct{ Executable string }
-
-type workerEvent struct {
-	Snapshot *Snapshot `json:"snapshot,omitempty"`
-	Done     bool      `json:"done,omitempty"`
-	Error    *VpnError `json:"error,omitempty"`
-}
+type DesktopSession struct{ WorkerExecutable string }
 
 // Run creates a private Unix callback socket. Only a root peer receives the
 // configuration. Secrets never appear in argv, AppleScript, environment or files.
@@ -53,7 +47,7 @@ func (d DesktopSession) Run(ctx context.Context, config clientconfig.Configurati
 	if err := os.Chmod(socket, 0600); err != nil {
 		return operationError("ipc", "Не удалось защитить канал VPN.")
 	}
-	command := "/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin " + shellQuote(d.Executable) + " worker --socket " + shellQuote(socket) + " --uid " + strconv.Itoa(os.Getuid())
+	command := "/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin " + shellQuote(d.WorkerExecutable) + " --socket " + shellQuote(socket) + " --uid " + strconv.Itoa(os.Getuid())
 	script := "do shell script " + strconv.Quote(command) + " with administrator privileges"
 	prompt := exec.Command("/usr/bin/osascript", "-e", script)
 	prompt.Stdout, prompt.Stderr = io.Discard, io.Discard
@@ -132,6 +126,9 @@ func (d DesktopSession) Run(ctx context.Context, config clientconfig.Configurati
 	for {
 		select {
 		case event := <-events:
+			if event.Log != nil {
+				forwardSessionLog(ctx, *event.Log)
+			}
 			if event.Done {
 				// The worker reports Done only after Client.Run has cleaned up.
 				if event.Error != nil {
@@ -168,8 +165,8 @@ func RunWorker(socket string, uid int) error {
 	if err != nil || peer != uint32(uid) {
 		return errors.New("invalid IPC owner")
 	}
-	encoder := json.NewEncoder(conn)
-	finish := func(err *VpnError) error { return encoder.Encode(workerEvent{Done: true, Error: err}) }
+	send := workerSender(conn)
+	finish := func(err *VpnError) error { return send(workerEvent{Done: true, Error: err}) }
 	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	decoder := json.NewDecoder(io.LimitReader(conn, MaxImportBytes+1024))
 	var raw json.RawMessage
@@ -197,6 +194,13 @@ func RunWorker(socket string, uid int) error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	defer cancel()
+	ctx = withSessionLogs(ctx, func(entry LogEntry) {
+		if send(workerEvent{Log: &entry}) != nil {
+			cancel()
+		}
+	})
+	stopLogs := captureCoreLogs(ctx)
+	defer stopLogs()
 	go func() { var stop string; _ = decoder.Decode(&stop); cancel() }()
 	collector := trafficstats.NewCollector(time.Second, 0.35)
 	trafficstats.SetGlobal(collector)
@@ -216,6 +220,7 @@ func RunWorker(socket string, uid int) error {
 	for {
 		select {
 		case err := <-completed:
+			stopLogs()
 			if err != nil {
 				if errors.Is(err, client.ErrCleanupFailed) {
 					failure = operationError("cleanup", "Не удалось полностью восстановить сеть. Не запускайте второй VPN; проверьте DNS и маршруты macOS.")
@@ -253,7 +258,7 @@ func RunWorker(socket string, uid int) error {
 				}
 			}
 			snapshot := Snapshot{State: state, Addresses: addresses, Stats: Stats{stats.RXBytesTotal, stats.TXBytesTotal, stats.RXRate, stats.TXRate, time.Since(started).Seconds()}}
-			if encoder.Encode(workerEvent{Snapshot: &snapshot}) != nil {
+			if send(workerEvent{Snapshot: &snapshot}) != nil {
 				cancel()
 			}
 		}
@@ -297,6 +302,6 @@ func networkAvailable() error {
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 
-// SilenceCoreLogs prevents upstream diagnostics from sending arbitrary profile
-// fields/transport errors to stdout, which is reserved for the typed IPC protocol.
+// SilenceCoreLogs protects standard streams outside the session-scoped,
+// sanitized journal capture (including profile parsing during worker startup).
 func SilenceCoreLogs() { slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil))) }

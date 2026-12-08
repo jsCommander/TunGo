@@ -265,6 +265,25 @@ func TestClientRunReturnsConfigurationError(t *testing.T) {
 	}
 }
 
+func TestClientRunDoesNotRetryTerminalTunnelSetupFailure(t *testing.T) {
+	client := newTestClientWithUnavailableServer(t)
+	cause := errors.New("platform refused the tunnel")
+	var attempts int
+	client.SetTunFactory(func(*clientconfig.Configuration) (TunManager, error) {
+		attempts++
+		return nil, errors.Join(ErrTunSetupFailed, cause)
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	err := client.Run(ctx)
+	if !errors.Is(err, ErrTunSetupFailed) || !errors.Is(err, cause) {
+		t.Fatalf("Run() lost the terminal platform error: %v", err)
+	}
+	if ctx.Err() != nil || attempts != 1 {
+		t.Fatalf("terminal platform failure was retried: attempts=%d, context=%v", attempts, ctx.Err())
+	}
+}
+
 func TestAllowedSources(t *testing.T) {
 	tests := []struct {
 		name string

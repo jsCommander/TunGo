@@ -386,7 +386,7 @@ func TestDialWS_Success(t *testing.T) {
 	host, port, shutdown := ConnectionFactoryMockWSServer(t)
 	defer shutdown()
 
-	adapter, err := dialWS(context.Background(), context.Background(), "ws", net.JoinHostPort(host, port), "")
+	adapter, err := dialWS(context.Background(), context.Background(), "ws", net.JoinHostPort(host, port), "", nil)
 	if err != nil {
 		t.Fatalf("dialWS failed: %v", err)
 	}
@@ -404,7 +404,7 @@ func TestDialWS_Success_DomainEndpointHasRemoteAddr(t *testing.T) {
 	_, port, shutdown := ConnectionFactoryMockWSServer(t)
 	defer shutdown()
 
-	adapter, err := dialWS(context.Background(), context.Background(), "ws", net.JoinHostPort("localhost", port), "")
+	adapter, err := dialWS(context.Background(), context.Background(), "ws", net.JoinHostPort("localhost", port), "", nil)
 	if err != nil {
 		t.Fatalf("dialWS failed: %v", err)
 	}
@@ -420,7 +420,7 @@ func TestDialWS_Success_DomainEndpointHasRemoteAddr(t *testing.T) {
 func TestDialWS_Error_NoServer(t *testing.T) {
 	t.Parallel()
 	// Use a port with no WS server
-	adapter, err := dialWS(context.Background(), context.Background(), "ws", net.JoinHostPort("127.0.0.1", "1"), "")
+	adapter, err := dialWS(context.Background(), context.Background(), "ws", net.JoinHostPort("127.0.0.1", "1"), "", nil)
 	if err == nil {
 		_ = adapter.Close()
 		t.Fatalf("expected error when no WS server is listening")
@@ -453,7 +453,7 @@ func TestDialTLSForWebSocket_ClientHelloHTTP11(t *testing.T) {
 		})
 		serverDone <- server.HandshakeContext(ctx)
 	}()
-	conn, err := dialTLSForWebSocket(ctx, "tcp", listener.Addr().String(), nil, nil, "")
+	conn, err := dialTLSForWebSocket(ctx, "tcp", listener.Addr().String(), nil, nil, nil, "")
 	if conn != nil {
 		_ = conn.Close()
 	}
@@ -625,7 +625,7 @@ func TestDialErrorBranches(t *testing.T) {
 	})
 
 	t.Run("dialWS error", func(t *testing.T) {
-		_, err := dialWS(ctx, context.Background(), "ws", net.JoinHostPort("127.0.0.1", "1"), "")
+		_, err := dialWS(ctx, context.Background(), "ws", net.JoinHostPort("127.0.0.1", "1"), "", nil)
 		if err == nil {
 			t.Fatal("expected dialWS error")
 		}

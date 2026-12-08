@@ -2,13 +2,14 @@ class_name LogFilter extends RefCounted
 
 # --- Public ---
 
-static func render(lines: Array[String], search: String, level: String = "") -> String:
+static func select(entries: Array[VpnLogEntry], search: String, source: String = "") -> Array[VpnLogEntry]:
 	var query: String = search.to_lower()
-	var result: PackedStringArray = []
-	for line: String in lines:
-		if not query.is_empty() and not line.to_lower().contains(query):
+	var result: Array[VpnLogEntry] = []
+	for entry: VpnLogEntry in entries:
+		if not query.is_empty() and not entry.line().to_lower().contains(query):
 			continue
-		if not level.is_empty() and not line.contains("  " + level + "  "):
+		if not source.is_empty() and Constants.LOG_SOURCES[entry.source] != source:
 			continue
-		result.append(line)
-	return "\n".join(result)
+		result.append(entry)
+	result.sort_custom(func(a: VpnLogEntry, b: VpnLogEntry) -> bool: return a.time < b.time)
+	return result

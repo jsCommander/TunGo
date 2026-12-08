@@ -15,6 +15,8 @@ import subprocess
 import tarfile
 from uuid import uuid4
 
+from build_ipc import build as build_ipc
+
 UI = Path(__file__).resolve().parents[2]
 ROOT = UI.parent
 
@@ -41,22 +43,20 @@ def main() -> None:
     work.mkdir(parents=True)
     (UI / "temp/.gdignore").touch()
     app = work / "TunGo.app"
+    _library, backend, worker = build_ipc(OPTIONS.go,godot=OPTIONS.godot)
     run([OPTIONS.godot, "--headless", "--path", str(UI), "--editor", "--import", "--quit", "--", "--test-profile"])
     run([OPTIONS.godot, "--headless", "--path", str(UI), "--export-release", "macOS", str(app), "--", "--test-profile"])
-    binaries = []
-    for arch in ("arm64", "amd64"):
-        binary = work / f"tungo-helper-{arch}"
-        environment = dict(os.environ, GOOS="darwin", GOARCH=arch, CGO_ENABLED="0")
-        run([OPTIONS.go, "build", "-trimpath", "-ldflags=-s -w", "-o", str(binary), "./cmd/desktop-helper"], env=environment, cwd=ROOT / "src")
-        binaries.append(str(binary))
-    helper = app / "Contents/MacOS/tungo-helper"
-    run(["/usr/bin/lipo", "-create", *binaries, "-output", str(helper)])
+    helper = app / "Contents/MacOS/tungo-worker"
+    shutil.copy2(worker, helper)
     helper.chmod(0o755)
+    backend_helper=app/"Contents/MacOS/tungo-backend"
+    shutil.copy2(backend,backend_helper)
+    backend_helper.chmod(0o755)
     resources = app / "Contents/Resources"
     shutil.copy2(ROOT / "LICENSE", resources / "LICENSE")
     notices = resources / "ThirdPartyNotices.txt"
     run([OPTIONS.godot, "--headless", "--path", str(UI), "--script", "res://scripts/build/write_notices.gd", "--", "--test-profile", str(notices)])
-    module_output = subprocess.check_output([OPTIONS.go, "list", "-deps", "-json", "./cmd/desktop-helper"], cwd=ROOT / "src", text=True)
+    module_output = subprocess.check_output([OPTIONS.go, "list", "-deps", "-json", "./cmd/ui-backend", "./cmd/desktop-worker"], cwd=ROOT / "src", text=True)
     decoder = json.JSONDecoder()
     modules: dict[str, Path] = {}
     while module_output.strip():
@@ -68,6 +68,8 @@ def main() -> None:
     with notices.open("a") as stream:
         stream.write("\n" + (UI / "resources/licenses/fonts.txt").read_text())
         stream.write("\n" + (UI / "resources/licenses/audio.txt").read_text())
+        stream.write("\n" + (UI / "resources/licenses/godot_bridge.txt").read_text())
+        stream.write("\nCMP MessagePack library\n"+(UI/"native/vendor/cmp/LICENSE").read_text())
         goroot = Path(subprocess.check_output([OPTIONS.go, "env", "GOROOT"], text=True).strip())
         stream.write("\nGo runtime\n" + (goroot / "LICENSE").read_text())
         for name, directory in sorted(modules.items()):
@@ -77,7 +79,7 @@ def main() -> None:
     plist_path = app / "Contents/Info.plist"
     with plist_path.open("rb") as stream:
         plist = plistlib.load(stream)
-    plist["LSMinimumSystemVersion"] = "12.0"
+    plist["LSMinimumSystemVersion"] = "13.0"
     plist["NSHighResolutionCapable"] = True
     plist["NSHumanReadableCopyright"] = "AGPL-3.0-only; source: https://github.com/jsCommander/TunGo"
     with plist_path.open("wb") as stream:
@@ -86,13 +88,13 @@ def main() -> None:
     # a Developer ID identity and Apple notarization; this does not impersonate either.
     identity = OPTIONS.sign or "-"
     run(["/usr/bin/codesign", "--force", "--sign", identity, str(helper)])
+    run(["/usr/bin/codesign", "--force", "--sign", identity, str(backend_helper)])
+    for native_library in app.rglob("*.dylib"):
+        run(["/usr/bin/codesign", "--force", "--sign", identity, str(native_library)])
     run(["/usr/bin/codesign", "--force", "--deep", "--sign", identity, str(app)])
     run(["/usr/bin/codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app)])
     executable = app / "Contents/MacOS" / plist["CFBundleExecutable"]
     run([str(executable), "--headless", "--quit-after", "10", "--", "--test-profile"], check_engine_logs=True)
-    editor_helper = UI / "temp/bin/tungo-helper"
-    editor_helper.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(helper, editor_helper)
     output.mkdir(parents=True)
     final_app = output / "TunGo.app"
     shutil.copytree(app, final_app, symlinks=True)
