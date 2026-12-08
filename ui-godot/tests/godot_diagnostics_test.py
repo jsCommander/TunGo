@@ -83,7 +83,8 @@ class GodotDiagnosticsTest(unittest.TestCase):
             self.assertEqual(diagnostics(imported.stdout), [], f"Import produced diagnostics; see {log}")
             print(f"  import: {monotonic() - started:.2f}s", flush=True)
             stories = ["tests/navigation_test.tscn", "tests/home_test.tscn",
-                       "tests/touch_scroll_test.tscn", "tests/journal_test.tscn", "tests/routing_test.tscn"]
+                       "tests/touch_scroll_test.tscn", "tests/journal_test.tscn", "tests/routing_test.tscn",
+                       "tests/tray_test.tscn"]
             if sys.platform == "darwin":
                 stories.append("tests/profile_journey_test.tscn")
                 stories.append("tests/routing_journey_test.tscn")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a self-contained universal macOS TunGo app, ZIP and matching source archive."""
+"""Build a self-contained universal macOS TunGo app, DMG and matching source archive."""
 
 from __future__ import annotations
 
@@ -27,9 +27,25 @@ def run(arguments: list[str], *, env: dict[str, str] | None = None, cwd: Path = 
     print(result.stdout, end="", flush=True)
     if result.returncode:
         raise RuntimeError(f"Command failed ({result.returncode}): {arguments[0]}")
-    if (arguments[0] == OPTIONS.godot or check_engine_logs) and re.search(r"(?im)^\s*(?:SCRIPT )?(?:ERROR|WARNING):|Leaked instance|Resource still in use", result.stdout):
+    if check_engine_logs and re.search(r"(?im)^\s*(?:SCRIPT )?(?:ERROR|WARNING):|Leaked instance|Resource still in use", result.stdout):
         raise RuntimeError("Godot produced diagnostics; inspect the build log")
     return result.stdout
+
+
+def create_dmg(app: Path, destination: Path, staging: Path) -> None:
+    """Package a bundle with an Applications shortcut in a verified read-only image."""
+    if destination.exists() or destination.is_symlink():
+        raise RuntimeError(f"DMG already exists; choose a fresh output: {destination}")
+    if destination.suffix != ".dmg":
+        raise RuntimeError("The macOS disk image output must end in .dmg")
+    if app.suffix != ".app" or not (app / "Contents/Info.plist").is_file():
+        raise RuntimeError(f"Missing macOS application bundle: {app}")
+    staging.mkdir()
+    shutil.copytree(app, staging / app.name, symlinks=True)
+    (staging / "Applications").symlink_to("/Applications", target_is_directory=True)
+    run(["/usr/bin/hdiutil", "create", "-volname", "TunGo", "-srcfolder", str(staging),
+         "-fs", "HFS+", "-format", "UDZO", str(destination)])
+    run(["/usr/bin/hdiutil", "verify", str(destination)])
 
 
 def main() -> None:
@@ -44,8 +60,8 @@ def main() -> None:
     (UI / "temp/.gdignore").touch()
     app = work / "TunGo.app"
     _library, backend, worker = build_ipc(OPTIONS.go,godot=OPTIONS.godot)
-    run([OPTIONS.godot, "--headless", "--path", str(UI), "--editor", "--import", "--quit", "--", "--test-profile"])
-    run([OPTIONS.godot, "--headless", "--path", str(UI), "--export-release", "macOS", str(app), "--", "--test-profile"])
+    run([OPTIONS.godot, "--headless", "--path", str(UI), "--editor", "--import", "--quit", "--", "--test-profile"], check_engine_logs=True)
+    run([OPTIONS.godot, "--headless", "--path", str(UI), "--export-release", "macOS", str(app), "--", "--test-profile"], check_engine_logs=True)
     helper = app / "Contents/MacOS/tungo-worker"
     shutil.copy2(worker, helper)
     helper.chmod(0o755)
@@ -55,7 +71,7 @@ def main() -> None:
     resources = app / "Contents/Resources"
     shutil.copy2(ROOT / "LICENSE", resources / "LICENSE")
     notices = resources / "ThirdPartyNotices.txt"
-    run([OPTIONS.godot, "--headless", "--path", str(UI), "--script", "res://scripts/build/write_notices.gd", "--", "--test-profile", str(notices)])
+    run([OPTIONS.godot, "--headless", "--path", str(UI), "--script", "res://scripts/build/write_notices.gd", "--", "--test-profile", str(notices)], check_engine_logs=True)
     module_output = subprocess.check_output([OPTIONS.go, "list", "-deps", "-json", "./cmd/ui-backend", "./cmd/desktop-worker"], cwd=ROOT / "src", text=True)
     decoder = json.JSONDecoder()
     modules: dict[str, Path] = {}
@@ -98,8 +114,8 @@ def main() -> None:
     output.mkdir(parents=True)
     final_app = output / "TunGo.app"
     shutil.copytree(app, final_app, symlinks=True)
-    zip_path = output / f"TunGo-{version}-macos-universal.zip"
-    run(["/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(final_app), str(zip_path)])
+    dmg_path = output / f"TunGo-{version}-macos-universal.dmg"
+    create_dmg(final_app, dmg_path, work / "dmg")
     source_path = output / f"TunGo-{version}-source.tar.gz"
     files = subprocess.check_output(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd=ROOT).decode().split("\0")
     with tarfile.open(source_path, "w:gz") as archive:
@@ -107,16 +123,16 @@ def main() -> None:
             path = ROOT / relative
             if relative and path.is_file():
                 archive.add(path, arcname=f"TunGo-{version}/{relative}", recursive=False)
-    hashes = [f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in (zip_path, source_path)]
+    hashes = [f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in (dmg_path, source_path)]
     (output / "SHA256SUMS").write_text("".join(hashes))
-    print(f"Ready: {final_app}\nArchive: {zip_path}\nCorresponding source: {source_path}")
+    print(f"Ready: {final_app}\nDisk image: {dmg_path}\nCorresponding source: {source_path}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--godot", default=shutil.which("godot") or "godot")
     parser.add_argument("--go", default=shutil.which("go") or "go")
-    parser.add_argument("--output", help="Fresh directory for app, ZIP, sources and checksums")
+    parser.add_argument("--output", help="Fresh directory for app, DMG, sources and checksums")
     parser.add_argument("--sign", help="Optional local signing identity (default: ad-hoc)")
     OPTIONS = parser.parse_args()
     main()

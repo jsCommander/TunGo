@@ -13,6 +13,17 @@ VPN-ядро и обработка сетевых пакетов принадл�
 системный `cc` (или `CC`); Zig позволяет собрать C-мост под glibc 2.31.
 
 Дистрибутивы: `scripts/build/build_macos.py`, `build_linux.py` и `build_android.py`.
+macOS: `python3 ui-godot/scripts/build/build_macos.py` из корня репозитория
+создаёт universal `TunGo.app`, `TunGo-<версия>-macos-universal.dmg`, исходники и SHA-256.
+Нужны macOS, Go, Godot и macOS export templates той же версии, что и Godot;
+`--go` и `--godot` выбирают инструменты, `--output` — новый каталог сборки.
+Для установки откройте DMG, перетащите `TunGo.app` в «Программы» и извлеките образ.
+Подпись по умолчанию локальная (ad-hoc); публичное распространение без ручного
+разрешения Gatekeeper требует Developer ID и notarization Apple.
+PNG для трея пересоздаются графическим запуском `scripts/art/export_frog_icons.gd`
+с аргументами `-- --test-profile --tray-icons`; используются исходная сцена лягухи
+и её настоящие шейдеры зрачков и окраски.
+
 Linux-пакет: `python3 ui-godot/scripts/build/build_linux.py` из корня репозитория.
 Для cross-build или C-моста под glibc 2.31 добавьте `--zig /path/to/zig`;
 нужны Go, Godot и Linux export templates той же версии, что и Godot.

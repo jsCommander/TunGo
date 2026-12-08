@@ -1,10 +1,11 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=7 format=3]
 
 [ext_resource type="PackedScene" path="res://levels/base_level.tscn" id="base"]
 [ext_resource type="PackedScene" path="res://components/ui/app_shell/ui_app_shell.tscn" id="ui"]
 [ext_resource type="Script" path="res://levels/app/app.gd" id="script"]
-[ext_resource type="Texture2D" path="res://assets/application/tungo.png" id="icon"]
+[ext_resource type="Texture2D" path="res://assets/application/tray/sleep.png" id="icon"]
 [ext_resource type="Script" path="res://game_kit/autoloads/audio_manager/base_audio_manager.gd" id="audio"]
+[ext_resource type="Script" path="res://components/ui/tray/ui_vpn_tray.gd" id="tray"]
 
 [node name="App" instance=ExtResource("base")]
 script = ExtResource("script")
@@ -14,6 +15,7 @@ unique_name_in_owner = true
 
 [node name="Tray" type="StatusIndicator" parent="."]
 unique_name_in_owner = true
+script = ExtResource("tray")
 visible = false
 icon = ExtResource("icon")
 menu = NodePath("../TrayMenu")

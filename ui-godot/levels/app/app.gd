@@ -9,7 +9,7 @@ const MASCOT_CLICK: AudioStream = preload("res://assets/audio/mascot/click_001.o
 # --- @onready ---
 
 @onready var ui: AppShell = %UI
-@onready var tray: StatusIndicator = %Tray
+@onready var tray: VpnTray = %Tray
 @onready var tray_menu: PopupMenu = %TrayMenu
 @onready var audio: BaseAudioManager = %Audio
 
@@ -125,7 +125,7 @@ func _on_vpn_changed(view: VpnView) -> void:
 	ui.present(view)
 	tray_menu.set_item_text(1, "Отключить" if view.snapshot.is_active() else "Подключить")
 	tray_menu.set_item_disabled(1, not view.synchronized or view.profiles.is_empty() or view.snapshot.state == Constants.ConnectionState.DISCONNECTING)
-	tray.tooltip = "TunGo · " + ui.status_label.text
+	tray.present(view, ui.status_label.text)
 
 
 func _on_operation_finished(message: String) -> void:
