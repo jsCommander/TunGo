@@ -142,13 +142,15 @@ Ipc *ipc_open(const char *endpoint){
     return p;
 }
 int ipc_send(Ipc *p,IpcFrame *f){
-    if(!p)return 0;lock(&p->mutex);
+    if(!p)return 0;
+    lock(&p->mutex);
     int accepted=!p->closing && p->out_count<CAPACITY;
     if(accepted){p->outgoing[(p->out_head+p->out_count)%CAPACITY]=*f;p->out_count++;f->body=NULL;}
     unlock(&p->mutex);return accepted;
 }
 int ipc_poll(Ipc *p,IpcFrame *f){
-    if(!p)return 0;int found=1;memset(f,0,sizeof(*f));lock(&p->mutex);
+    if(!p)return 0;
+    int found=1;memset(f,0,sizeof(*f));lock(&p->mutex);
     if(p->opened){p->opened=0;f->opcode=1;}
     else if(p->in_count){*f=p->incoming[p->in_head];memset(&p->incoming[p->in_head],0,sizeof(*f));p->in_head=(p->in_head+1)%CAPACITY;p->in_count--;}
     else if(p->latest.body){*f=p->latest;memset(&p->latest,0,sizeof(*f));}
@@ -157,7 +159,8 @@ int ipc_poll(Ipc *p,IpcFrame *f){
     unlock(&p->mutex);return found;
 }
 void ipc_destroy(Ipc *p){
-    if(!p)return;lock(&p->mutex);p->closing=1;Stream stream=p->stream;unlock(&p->mutex);
+    if(!p)return;
+    lock(&p->mutex);p->closing=1;Stream stream=p->stream;unlock(&p->mutex);
 #if defined(_WIN32)
     CancelSynchronousIo(p->reader);
     if(stream!=BAD_STREAM)CancelIoEx(stream,NULL);

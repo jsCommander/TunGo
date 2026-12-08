@@ -6,10 +6,44 @@ VPN-ядро и обработка сетевых пакетов принадл�
 Перед первым открытием проекта соберите нативные компоненты:
 `python3 ui-godot/scripts/build/build_ipc.py` из корня репозитория
 при установленных Go, Godot и C-компиляторе. Он собирает C IPC-расширение,
-отдельный Go-backend и worker; на macOS — universal ARM64/x86-64.
-`--go` выбирает Go из `src/go.mod`, `--target linux|windows` и `--zig` — cross-build.
+отдельный Go-backend и worker; целевая ОС по умолчанию совпадает с текущей.
+На macOS собираются universal ARM64/x86-64, на Linux и Windows — x86-64.
+`--go` или `GO_BIN` выбирает Go из `src/go.mod`, `--target linux|windows`
+и `--zig /path/to/zig` — cross-build. На Linux x86-64 без `--zig` используется
+системный `cc` (или `CC`); Zig позволяет собрать C-мост под glibc 2.31.
 
 Дистрибутивы: `scripts/build/build_macos.py`, `build_linux.py` и `build_android.py`.
+Linux-пакет: `python3 ui-godot/scripts/build/build_linux.py` из корня репозитория.
+Для cross-build или C-моста под glibc 2.31 добавьте `--zig /path/to/zig`;
+нужны Go, Godot и Linux export templates той же версии, что и Godot.
+`--output` задаёт новый каталог пакета; без него используется `releases/linux-<версия>`.
+Компилятор и остальные компоненты пакета могут иметь свои требования к системе:
+локальная сборка через `cc` не обещает совместимость со старой glibc.
+
+Графический Linux setup: добавьте `--binarycreator /path/to/QtIFW/bin/binarycreator`
+к Linux-сборке или упакуйте готовый каталог через
+`python3 ui-godot/scripts/build/build_linux_setup.py --bundle releases/linux-<версия> --output releases/TunGo-Setup.run --binarycreator /path/to/binarycreator`.
+Нужны Qt Installer Framework и Podman либо Docker; библиотеки мастера включаются
+в `.run` из Debian 12. Для cross-packaging передайте Linux x86-64 `--installerbase`.
+`--runtime` повторно использует каталог runtime предыдущей упаковки.
+Setup рассчитан на Linux x86-64 с glibc 2.36+ (Debian 12+, Ubuntu 24.04+,
+Fedora 43+, актуальные Arch/Manjaro).
+Пользователь открывает `.run` и нажимает «Установить»; при необходимости разрешает
+выполнение файла в его свойствах. Установщик запрашивает системные права,
+ставит приложение и worker, создаёт ярлыки запуска и удаления. Недостающие
+сетевые зависимости Ubuntu/Debian, Fedora, Arch/Manjaro устанавливаются штатным
+менеджером пакетов и могут потребовать интернет. Нужен графический механизм
+администраторской авторизации. Перед установкой и удалением закройте TunGo.
+Профили при удалении сохраняются; интерфейс запускается без sudo.
+Во время установки сразу открыт журнал с реальными стадиями и выводом
+менеджера пакетов. После завершения его можно просмотреть перед нажатием «Далее».
+Для пересоздания графики мастера используйте `scripts/art/export_frog_icons.gd`
+и `scripts/art/export_linux_setup_art.py` (Pillow нужен только для экспорта PNG).
+Переводы кнопок и стадий находятся в `scripts/build/linux_setup/tungo_ru.ts`;
+после правки пересоберите соседний `.qm` через Qt `lrelease`.
+Проверка настоящего setup в одноразовых контейнерах:
+`LINUX_SETUP=/absolute/path/TunGo-Setup.run python3 ui-godot/tests/linux_setup_test.py`.
+
 Android собирается только для ARM64 (`arm64-v8a`), требует JDK 17, Android SDK 36,
 NDK 29 и export templates выбранного Godot. Передайте `--output` с новым каталогом
 для сборки APK; без него собираются только нативные библиотеки и AAR.

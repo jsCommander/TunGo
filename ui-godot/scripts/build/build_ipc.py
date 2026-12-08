@@ -5,6 +5,9 @@ import argparse
 import json
 import os
 from pathlib import Path
+import platform
+import re
+import shlex
 import shutil
 import subprocess
 import uuid
@@ -12,12 +15,47 @@ import uuid
 UI=Path(__file__).resolve().parents[2]
 ROOT=UI.parent
 
-def build(go: str, target: str="macos", zig: str|None=None, sdk: str|None=None, godot: str|None=None) -> tuple[Path, Path, Path]:
+def require_tool(executable: str, name: str) -> str:
+    resolved = shutil.which(executable)
+    if not resolved:
+        raise RuntimeError(f"{name} executable not found: {executable}")
+    return os.path.abspath(resolved)
+
+
+def desktop_compiler(target: str, zig: str | None) -> list[str]:
+    if zig:
+        triple = "x86_64-linux-gnu.2.31" if target == "linux" else "x86_64-windows-gnu"
+        return [require_tool(zig, "Zig"), "cc", "-target", triple]
+    if target == "linux" and platform.system() == "Linux" and platform.machine() in ("x86_64", "AMD64"):
+        compiler = shlex.split(os.environ.get("CC", "cc"))
+        if not compiler:
+            raise RuntimeError("CC must name a C compiler")
+        compiler[0] = require_tool(compiler[0], "C compiler")
+        return compiler
+    raise RuntimeError(f"Cross-compiling for {target} x86-64 requires Zig; pass --zig /path/to/zig")
+
+
+def run_godot(command: list[str], *, cwd: Path) -> None:
+    result = subprocess.run(command, cwd=cwd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    print(result.stdout, end="", flush=True)
+    output = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", result.stdout)
+    if result.returncode or re.search(
+        r"^\s*(?:(?:SCRIPT|USER|SHADER)\s+)?(?:WARNING|ERROR):"
+        r"|\[(?:WARN|WARNING|ERROR)\]|^\s*(?:Parse|Parser|Compile) Error:"
+        r"|Leaked instance|Resource still in use", output, re.M | re.I,
+    ):
+        raise RuntimeError("Godot failed or produced diagnostics; inspect the build log")
+
+
+def build(go: str, target: str|None=None, zig: str|None=None, sdk: str|None=None, godot: str|None=None) -> tuple[Path, Path, Path]:
+    target=target or {"Darwin":"macos","Linux":"linux","Windows":"windows"}[platform.system()]
+    engine=require_tool(godot or shutil.which("godot") or "godot","Godot")
+    if target!="android":go=require_tool(go,"Go")
+    compiler=desktop_compiler(target,zig) if target in ("linux","windows") else []
     work=UI/"temp"/f"ipc-build-{target}-{uuid.uuid4().hex[:8]}"
     work.mkdir(parents=True)
     (UI/"temp/.gdignore").touch()
-    engine=godot or shutil.which("godot") or "godot"
-    subprocess.run([engine,"--headless","--dump-extension-api","--","--test-profile"],cwd=work,check=True)
+    run_godot([engine,"--headless","--dump-extension-api","--","--test-profile"],cwd=work)
     api=json.loads((work/"extension_api.json").read_text())
     sizes=next(entry["sizes"] for entry in api["builtin_class_sizes"] if entry["build_configuration"]=="float_64")
     actual={entry["name"]:entry["size"] for entry in sizes}
@@ -39,9 +77,6 @@ def build(go: str, target: str="macos", zig: str|None=None, sdk: str|None=None, 
             compiler=[str(ndk/("aarch64-linux-android26-clang" if arch=="arm64" else "x86_64-linux-android26-clang"))]
             filename=f"libtungo_ipc.android.{cpu}.so"
         else:
-            if not zig: raise RuntimeError("--zig is required for cross compilation")
-            triple="x86_64-linux-gnu.2.31" if target=="linux" else "x86_64-windows-gnu"
-            compiler=[zig,"cc","-target",triple]
             filename=f"libtungo_ipc.linux.{cpu}.so" if target=="linux" else f"tungo_ipc.windows.{cpu}.dll"
         lib=work/(arch+"-"+filename)
         sources=[UI/"native/tungo_extension.c",UI/"native/ipc_transport.c",UI/"native/vendor/cmp/cmp.c"]
@@ -75,8 +110,9 @@ def build(go: str, target: str="macos", zig: str|None=None, sdk: str|None=None, 
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--go",default=shutil.which("go") or "go")
+    p.add_argument("--go",default=os.environ.get("GO_BIN") or shutil.which("go") or "go")
     p.add_argument("--godot",default=shutil.which("godot") or "godot")
-    p.add_argument("--target",choices=["macos","linux","windows","android"],default="macos")
-    p.add_argument("--zig");p.add_argument("--sdk")
+    p.add_argument("--target",choices=["macos","linux","windows","android"],help="Defaults to the host OS")
+    p.add_argument("--zig",help="Zig executable for Linux/Windows cross-builds; Linux targets glibc 2.31")
+    p.add_argument("--sdk")
     a=p.parse_args();print(build(a.go,a.target,a.zig,a.sdk,a.godot))
