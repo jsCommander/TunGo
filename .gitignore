@@ -23,3 +23,12 @@ __debug_bin*
 .gradle/
 *.aar
 /src/tungo.exe
+
+# Generated files retained at the old application paths after the move to ui/
+/ui-godot/.godot/
+/ui-godot/temp/
+/ui-godot/native/bin/
+/ui-godot/.vscode/
+/ui-godot/**/__pycache__/
+/ui-godot/assets/**/*.kra~
+/platform/android/build/
