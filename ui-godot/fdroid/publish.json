@@ -1,9 +1,0 @@
-{
-  "repository": "jsCommander/fdroid-repo",
-  "branch": "main",
-  "repo_name": "jscommander Android",
-  "repo_description": "Android apps by jscommander",
-  "application_id": "io.github.jscommander.tungo",
-  "keep_versions": 1,
-  "icon": "assets/application/tungo-frog-icon.png"
-}
