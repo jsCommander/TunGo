@@ -21,6 +21,10 @@ import (
 
 var (
 	ErrInvalidConfiguration = errors.New("invalid configuration")
+	ErrCleanupFailed        = errors.New("tunnel cleanup failed")
+	// ErrTunSetupFailed marks a platform failure that requires user intervention,
+	// not reconnects or a different server profile.
+	ErrTunSetupFailed = errors.New("tunnel setup failed")
 )
 
 const (
@@ -31,6 +35,9 @@ type tunManager interface {
 	Open(serverAddr netip.Addr) (tun.Device, error)
 	Close() error
 }
+
+type TunManager = tunManager
+type TunFactory func(*clientconfig.Configuration) (TunManager, error)
 
 type clientRekey interface {
 	MaybeBuildRekeyInit(time.Time, []byte) ([]byte, bool, error)
@@ -44,6 +51,7 @@ type clientRekey interface {
 type Client struct {
 	configurations *clientconfig.Configurations
 	tunManager     tunManager
+	tunFactory     TunFactory
 	ready          atomic.Bool
 	failover       failover
 	sessionReadyAt time.Time
@@ -63,15 +71,20 @@ func (c *Client) Ready() bool {
 	return c.ready.Load()
 }
 
+func (c *Client) SetTunFactory(factory TunFactory) { c.tunFactory = factory }
+
 // Run reconnects until the client is stopped.
 // Context cancellation is a clean stop.
 func (c *Client) Run(ctx context.Context) error {
 	for ctx.Err() == nil {
 		err := c.runSession(ctx)
+		if errors.Is(err, ErrCleanupFailed) {
+			return err
+		}
 		if err == nil || errors.Is(err, context.Canceled) {
 			return nil
 		}
-		if errors.Is(err, ErrInvalidConfiguration) {
+		if errors.Is(err, ErrInvalidConfiguration) || errors.Is(err, ErrTunSetupFailed) {
 			return err
 		}
 		slog.Warn("session error, reconnecting", "err", err)
@@ -108,7 +121,9 @@ func (c *Client) runSession(parentCtx context.Context) error {
 	select {
 	case <-ctx.Done():
 		cancel()
-		<-done //nolint:errcheck
+		if err := <-done; errors.Is(err, ErrCleanupFailed) {
+			return err
+		}
 		return ctx.Err()
 	case err := <-done:
 		cancel()
@@ -118,7 +133,7 @@ func (c *Client) runSession(parentCtx context.Context) error {
 
 func (c *Client) runTunnel(
 	ctx context.Context,
-) error {
+) (runErr error) {
 	c.sessionReadyAt = time.Time{}
 	configuration, err := c.configurations.Active()
 	if err != nil {
@@ -134,13 +149,18 @@ func (c *Client) runTunnel(
 		}
 	}
 	// clienttun.New reverts stale dns settings which can prevent client from connecting
-	c.tunManager, err = clienttun.New(configuration)
+	if c.tunFactory != nil {
+		c.tunManager, err = c.tunFactory(configuration)
+	} else {
+		c.tunManager, err = clienttun.New(configuration)
+	}
 	if err != nil {
 		return err
 	}
 	defer func() {
 		if err := c.tunManager.Close(); err != nil {
 			slog.Warn("failed to clean stale tunnel state", "err", err)
+			runErr = errors.Join(runErr, ErrCleanupFailed, err)
 		} else {
 			c.tunManager = nil
 		}
