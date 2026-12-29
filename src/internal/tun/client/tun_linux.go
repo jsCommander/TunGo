@@ -3,10 +3,8 @@
 package client
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/netip"
 	"strings"
@@ -15,7 +13,6 @@ import (
 	"tungo/internal/config/settings"
 	"tungo/internal/platform/command"
 	"tungo/internal/tun"
-	"tungo/internal/tun/internal/linux/defaultroute"
 	"tungo/internal/tun/internal/linux/dns"
 	"tungo/internal/tun/internal/linux/epoll"
 	"tungo/internal/tun/internal/linux/ioctl"
@@ -29,17 +26,16 @@ type dnsConfigurator interface {
 }
 
 type TUN struct {
-	configuration             *client.Configuration
-	settings                  settings.Settings
-	dns                       dnsConfigurator
-	ip                        ip.Contract
-	ioctl                     ioctl.Contract
-	mss                       mssclamp.Contract
-	pinnedServerAddr          netip.Addr
-	tun                       tun.Device
-	defaultRouteWatcherCancel context.CancelFunc
-	splitsv4                  []string
-	splitsv6                  []string
+	configuration    *client.Configuration
+	settings         settings.Settings
+	dns              dnsConfigurator
+	ip               ip.Contract
+	ioctl            ioctl.Contract
+	mss              mssclamp.Contract
+	pinnedServerAddr netip.Addr
+	tun              tun.Device
+	splitsv4         []string
+	splitsv6         []string
 }
 
 // New creates a TUN from a normalized, validated client configuration.
@@ -76,9 +72,6 @@ func (t *TUN) Open(serverAddr netip.Addr) (tun.Device, error) {
 		openErr := fmt.Errorf("failed to initialize TUN I/O: %w", err)
 		return nil, errors.Join(openErr, tunFile.Close(), t.Close())
 	}
-	if err := t.watchDefaultRoute(tun, serverAddr); err != nil {
-		slog.Warn("failed to configure default route watcher", "err", err)
-	}
 	t.tun = tun
 	if err := t.configureTunnel(serverAddr); err != nil {
 		openErr := fmt.Errorf("failed to configure client: %w", err)
@@ -88,30 +81,6 @@ func (t *TUN) Open(serverAddr netip.Addr) (tun.Device, error) {
 		slog.Warn("failed to configure DNS", "interface", t.settings.TunName, "err", err)
 	}
 	return t.tun, nil
-}
-
-func (t *TUN) watchDefaultRoute(tun io.Closer, serverAddr netip.Addr) error {
-	ctx, cancel := context.WithCancel(context.Background())
-	errCh, err := defaultroute.Watch(ctx, serverAddr)
-	if err != nil {
-		cancel()
-		return err
-	}
-	go func() {
-		select {
-		case <-ctx.Done():
-			return
-		case err := <-errCh:
-			if err != nil {
-				slog.Warn("default route watcher failed", "err", err)
-			} else {
-				slog.Info("default route change detected")
-			}
-			_ = tun.Close()
-		}
-	}()
-	t.defaultRouteWatcherCancel = cancel
-	return nil
 }
 
 func (t *TUN) configureTunnel(serverAddr netip.Addr) error {
@@ -226,9 +195,6 @@ func (t *TUN) setDNS() error {
 }
 
 func (t *TUN) Close() error {
-	if t.defaultRouteWatcherCancel != nil {
-		t.defaultRouteWatcherCancel()
-	}
 	var cleanupErrs []error
 	if err := t.dns.Revert(); err != nil {
 		cleanupErrs = append(cleanupErrs, fmt.Errorf("restore DNS: %w", err))

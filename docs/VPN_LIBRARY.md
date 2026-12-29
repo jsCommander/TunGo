@@ -25,6 +25,14 @@ To pin a remote revision, use `go mod edit -replace` with the repository's
 
 ## Configuration and session
 
+The host owns recovery. A session maintains transport keepalive and returns
+the first failure. Check the cleanup result from `Wait` before starting again.
+
+Set `Options.ResumeProbes` to enable the upstream resume watcher for this
+session. A detected gap triggers a ping without stopping traffic. If no
+authenticated packet arrives within 2.5 seconds, the attempt fails and the
+host decides whether to retry. The default is off for hosts handling sleep.
+
 ```go
 configuration, err := vpn.Decode(configurationJSON)
 if err != nil {
@@ -49,8 +57,7 @@ configuration aliases expose the existing format without requiring consumers
 to import an `internal` package.
 
 `New` takes a normalized private copy of the configuration. It does not store a
-named profile or modify the network. A session is one-shot. The core handles
-reconnection within that session; after completion, create another session.
+named profile or modify the network. After completion, create another session.
 
 `Start` returns when the session is accepted, not when it is connected.
 `Run(ctx)` is the blocking equivalent of `Start` followed by `Wait`.
@@ -61,7 +68,7 @@ Snapshots contain `state`, tunnel addresses, traffic statistics, elapsed time
 and a safe terminal failure code/message. They contain no application profile
 ID, user-facing name, private keys or full configuration.
 
-States are `idle`, `connecting`, `connected`, `reconnecting`, `stopping`,
+States are `idle`, `connecting`, `connected`, `stopping`,
 `stopped` and `error`. Snapshots are sampled every 250 ms, not an exhaustive
 transition history. `PollEvent` is nonblocking and coalesces unread snapshots
 to the latest one. The final snapshot remains readable after `Wait`.
@@ -93,8 +100,10 @@ internal client or mutate those global facilities while a session is active.
 Desktop callers must arrange suitable privileges themselves. The library does
 not launch an elevated tunnel process or choose a process manager.
 
+`TunManager.Open` returns a `vpn.TunDevice`. Its `TryRead` must never wait:
+return a non-nil error such as `EAGAIN` when no packet is queued.
 `Options.TunFactory` lets a host provide an unopened `TunManager`. The factory
-prepares an adapter and runs again on reconnection. `Open(serverAddr)` creates
+prepares an adapter for the session. `Open(serverAddr)` creates
 or opens the TUN after the server connection is established. `Close` releases
 owned resources and finishes platform cleanup before reporting success, including
 after a failed `Open`. The caller transfers the manager to the session and must

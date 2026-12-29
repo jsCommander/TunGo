@@ -22,13 +22,8 @@ import (
 var (
 	ErrInvalidConfiguration = errors.New("invalid configuration")
 	ErrCleanupFailed        = errors.New("tunnel cleanup failed")
-	// ErrTunSetupFailed marks a platform failure that requires user intervention,
-	// not reconnects or a different server profile.
+	// ErrTunSetupFailed marks a platform failure that requires user intervention.
 	ErrTunSetupFailed = errors.New("tunnel setup failed")
-)
-
-const (
-	reconnectInterval = 500 * time.Millisecond
 )
 
 type tunManager interface {
@@ -46,15 +41,13 @@ type clientRekey interface {
 	ActivateSendEpoch(uint16)
 }
 
-// Client owns the client lifecycle: reconnects, transport sessions, TUN setup,
-// packet forwarding, and cleanup.
+// Client establishes a tunnel, forwards packets and cleans up before returning.
 type Client struct {
 	configurations *clientconfig.Configurations
 	tunManager     tunManager
 	tunFactory     TunFactory
+	resumeProbes   bool
 	ready          atomic.Bool
-	failover       failover
-	sessionReadyAt time.Time
 }
 
 // New creates a client using the system configuration files.
@@ -63,7 +56,6 @@ func New(configurations *clientconfig.Configurations) (*Client, error) {
 	slog.Info("starting client")
 	return &Client{
 		configurations: configurations,
-		failover:       *newFailover(configurations),
 	}, nil
 }
 
@@ -73,68 +65,31 @@ func (c *Client) Ready() bool {
 
 func (c *Client) SetTunFactory(factory TunFactory) { c.tunFactory = factory }
 
-// Run reconnects until the client is stopped.
-// Context cancellation is a clean stop.
-func (c *Client) Run(ctx context.Context) error {
-	for ctx.Err() == nil {
-		err := c.runSession(ctx)
-		if errors.Is(err, ErrCleanupFailed) {
-			return err
-		}
-		if err == nil || errors.Is(err, context.Canceled) {
-			return nil
-		}
-		if errors.Is(err, ErrInvalidConfiguration) || errors.Is(err, ErrTunSetupFailed) {
-			return err
-		}
-		slog.Warn("session error, reconnecting", "err", err)
-		c.attemptFailover(err)
-		timer := time.NewTimer(reconnectInterval)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil
-		case <-timer.C:
-		}
-	}
-	return nil
-}
+func (c *Client) SetResumeProbes(enabled bool) { c.resumeProbes = enabled }
 
-func (c *Client) attemptFailover(err error) {
-	// if session lived long enough - reset failover count
-	if !c.sessionReadyAt.IsZero() && time.Since(c.sessionReadyAt) >= 5*time.Minute {
-		c.failover.Reset()
+// Run returns the first failure. Explicit cancellation is a clean stop.
+func (c *Client) Run(parent context.Context) error {
+	if parent.Err() != nil {
+		return nil
 	}
-	if rotated, name, err := c.failover.OnFail(); err != nil {
-		slog.Warn("failover failed", "configuration", name, "err", err)
-	} else if rotated {
-		slog.Info("failover activated", "configuration", name)
-	}
-}
-
-func (c *Client) runSession(parentCtx context.Context) error {
-	ctx, cancel := context.WithCancel(parentCtx)
-	done := make(chan error)
-	go func() {
-		done <- c.runTunnel(ctx)
-	}()
-	select {
-	case <-ctx.Done():
-		cancel()
-		if err := <-done; errors.Is(err, ErrCleanupFailed) {
-			return err
-		}
-		return ctx.Err()
-	case err := <-done:
-		cancel()
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	err := c.runTunnel(ctx)
+	if errors.Is(err, ErrCleanupFailed) {
 		return err
 	}
+	if parent.Err() != nil {
+		return nil
+	}
+	if err != nil {
+		slog.Warn("VPN session failed", "err", err)
+	}
+	return err
 }
 
 func (c *Client) runTunnel(
 	ctx context.Context,
 ) (runErr error) {
-	c.sessionReadyAt = time.Time{}
 	configuration, err := c.configurations.Active()
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidConfiguration, err)
@@ -176,12 +131,15 @@ func (c *Client) runTunnel(
 	}
 	tun, err := c.tunManager.Open(serverAddr)
 	if err != nil {
-		return err
+		return errors.Join(ErrTunSetupFailed, err)
 	}
 	tun = trafficstats.NewMeteredTUN(tun)
 	allowed := allowedSources(activeSettings)
 	defer c.ready.Store(false)
-	probes := resume.Watch(ctx)
+	var probes <-chan struct{}
+	if c.resumeProbes {
+		probes = resume.Watch(ctx)
+	}
 	switch {
 	case connection.udpConn != nil:
 		tunnel := udp.New(
@@ -195,7 +153,6 @@ func (c *Client) runTunnel(
 			probes,
 		)
 		c.ready.Store(true)
-		c.sessionReadyAt = time.Now()
 		slog.Info("tunneling traffic via TUN device")
 		return tunnel.Run()
 	case connection.tcpConn != nil:
@@ -210,7 +167,6 @@ func (c *Client) runTunnel(
 			probes,
 		)
 		c.ready.Store(true)
-		c.sessionReadyAt = time.Now()
 		slog.Info("tunneling traffic via TUN device")
 		return tunnel.Run()
 	default:

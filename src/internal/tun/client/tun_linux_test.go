@@ -1052,24 +1052,6 @@ func TestCloseWithoutOpenedServerSkipsHostRouteCleanup(t *testing.T) {
 	}
 }
 
-func TestCloseCancelsDefaultRouteWatcher(t *testing.T) {
-	tunnel := newTestTUN(
-		settings.UDP,
-		&clientTUNIPMock{},
-		clientTUNIOCTLMock{},
-		clientTUNMSSMock{},
-	)
-	cancelled := false
-	tunnel.defaultRouteWatcherCancel = func() { cancelled = true }
-
-	if err := tunnel.Close(); err != nil {
-		t.Fatalf("Close() error = %v", err)
-	}
-	if !cancelled {
-		t.Fatal("Close() did not cancel the default route watcher")
-	}
-}
-
 func TestCloseRemovesOpenedServerRoute(t *testing.T) {
 	ipMock := &clientTUNIPMock{routeReply: "198.51.100.1 dev eth0"}
 	tunnel := newTestTUN(settings.UDP, ipMock, clientTUNIOCTLMock{}, clientTUNMSSMock{})

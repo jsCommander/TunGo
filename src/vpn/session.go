@@ -12,13 +12,15 @@ import (
 	clientconfig "tungo/internal/config/client"
 	"tungo/internal/platform/socketpolicy"
 	"tungo/internal/trafficstats"
+	"tungo/internal/tun"
 )
 
 // TunManager and TunFactory allow the host to provide a platform-owned TUN.
-// Factory prepares an unopened adapter on each attempt, including reconnects.
+// Factory prepares an unopened adapter for this session.
 // Open creates/opens the interface after the server connection is established.
 // Close must finish network cleanup before returning success.
 type TunManager = client.TunManager
+type TunDevice = tun.Device
 type TunFactory = client.TunFactory
 type ConnectionError = client.ConnectionError
 type ConnectionStage = client.ConnectionStage
@@ -37,7 +39,6 @@ var (
 	ErrCleanupFailed        = client.ErrCleanupFailed
 	ErrTunSetupFailed       = client.ErrTunSetupFailed
 	ErrInvalidConfiguration = client.ErrInvalidConfiguration
-	ErrNoFailoverCandidates = client.ErrNoFailoverCandidates
 )
 
 // The existing core collector, socket policy, and default logger are process
@@ -45,6 +46,8 @@ var (
 var activeSession sync.Mutex
 
 type Options struct {
+	// ResumeProbes checks transport liveness after a sleep gap without forcing a reconnect.
+	ResumeProbes  bool
 	TunFactory    TunFactory
 	ProtectSocket func(fd int) bool
 	LogHandler    slog.Handler
@@ -71,8 +74,7 @@ type Snapshot struct {
 	Error     *Failure   `json:"error,omitempty"`
 }
 
-// Session is a one-shot VPN lifecycle. Reconnection is handled by the core;
-// starting again after completion requires a new Session.
+// Starting again after completion requires a new Session.
 type Session struct {
 	mu        sync.Mutex
 	core      *client.Client
@@ -104,6 +106,7 @@ func New(config Configuration, options Options) (*Session, error) {
 		return nil, err
 	}
 	core.SetTunFactory(options.TunFactory)
+	core.SetResumeProbes(options.ResumeProbes)
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Session{
 		core: core, config: config, options: options,
@@ -247,7 +250,7 @@ func (s *Session) run(stopParent func() bool) {
 				connected = true
 				state = "connected"
 			} else if connected {
-				state = "reconnecting"
+				state = "stopping"
 			}
 			if s.ctx.Err() != nil {
 				state = "stopping"

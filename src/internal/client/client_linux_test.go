@@ -20,7 +20,7 @@ import (
 
 // This test opens a real, temporary TUN but stubs every network configuration
 // command. It requires /dev/net/tun and CAP_NET_ADMIN, as in the Linux CI job.
-func TestRunSessionEstablishedTunnelCleanup(t *testing.T) {
+func TestRunEstablishedTunnelCleanup(t *testing.T) {
 	if _, err := os.Stat("/dev/net/tun"); err != nil {
 		t.Skipf("TUN device unavailable: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestRunSessionEstablishedTunnelCleanup(t *testing.T) {
 			done := make(chan error, 1)
 			stopped := make(chan struct{})
 			go func() {
-				done <- client.runSession(ctx)
+				done <- client.Run(ctx)
 				close(stopped)
 			}()
 			t.Cleanup(func() {
@@ -136,20 +136,17 @@ func TestRunSessionEstablishedTunnelCleanup(t *testing.T) {
 			}
 			select {
 			case err := <-done:
-				if end == "cancel" && !errors.Is(err, context.Canceled) {
-					t.Fatalf("runSession() error = %v, want cancellation", err)
+				if end == "cancel" && err != nil {
+					t.Fatalf("Run() error = %v, want clean cancellation", err)
 				}
 				if end == "server disconnect" && !errors.Is(err, io.EOF) {
-					t.Fatalf("runSession() error = %v, want EOF", err)
+					t.Fatalf("Run() error = %v, want EOF", err)
 				}
 			case <-time.After(3 * time.Second):
 				t.Fatal("established session did not stop")
 			}
 			if client.Ready() {
 				t.Fatal("ended session is still ready")
-			}
-			if client.sessionReadyAt.IsZero() {
-				t.Fatal("established session did not record its ready time")
 			}
 			if client.tunManager != nil {
 				t.Fatal("successful cleanup retained the TUN manager")

@@ -52,7 +52,7 @@ func NewConfigurations(directory string) *Configurations {
 }
 
 // NewStaticConfigurations uses an already decoded configuration without reading
-// or writing system configuration files. GUI sessions never participate in CLI failover.
+// or writing system configuration files.
 func NewStaticConfigurations(configuration Configuration) *Configurations {
 	return &Configurations{activeCache: &configuration, memoryOnly: true}
 }

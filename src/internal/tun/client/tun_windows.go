@@ -3,10 +3,8 @@
 package client
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/netip"
 	"strconv"
@@ -15,7 +13,6 @@ import (
 	"tungo/internal/config/client"
 	"tungo/internal/config/settings"
 	"tungo/internal/tun"
-	"tungo/internal/tun/internal/windows/defaultroute"
 	"tungo/internal/tun/internal/windows/ipcfg"
 	"tungo/internal/tun/internal/windows/wtun"
 
@@ -38,16 +35,15 @@ type networkConfigurator interface {
 }
 
 type TUN struct {
-	configuration             *client.Configuration
-	settings                  settings.Settings
-	tun                       tun.Device
-	netConfig4                networkConfigurator
-	netConfig6                networkConfigurator
-	pinnedServerAddr          netip.Addr
-	pinnedServerIf            string
-	defaultRouteWatcherCancel context.CancelFunc
-	splitsv4                  []string
-	splitsv6                  []string
+	configuration    *client.Configuration
+	settings         settings.Settings
+	tun              tun.Device
+	netConfig4       networkConfigurator
+	netConfig6       networkConfigurator
+	pinnedServerAddr netip.Addr
+	pinnedServerIf   string
+	splitsv4         []string
+	splitsv6         []string
 }
 
 // New creates a TUN from a normalized, validated client configuration.
@@ -74,9 +70,6 @@ func (t *TUN) Open(serverAddr netip.Addr) (tun.Device, error) {
 	tun, err := t.createTun()
 	if err != nil {
 		return nil, err
-	}
-	if err := t.watchDefaultRoute(tun); err != nil {
-		slog.Warn("failed to configure default route watcher", "err", err)
 	}
 	t.tun = tun
 	if err := t.pinServerRoute(serverAddr); err != nil {
@@ -108,30 +101,6 @@ func (t *TUN) createTun() (tun.Device, error) {
 		return nil, err
 	}
 	return tun, nil
-}
-
-func (t *TUN) watchDefaultRoute(tun io.Closer) error {
-	ctx, cancel := context.WithCancel(context.Background())
-	errCh, err := defaultroute.Watch(ctx)
-	if err != nil {
-		cancel()
-		return err
-	}
-	go func() {
-		select {
-		case <-ctx.Done():
-			return
-		case err := <-errCh:
-			if err != nil {
-				slog.Warn("default route watcher failed", "err", err)
-			} else {
-				slog.Info("default route change detected")
-			}
-			_ = tun.Close()
-		}
-	}()
-	t.defaultRouteWatcherCancel = cancel
-	return nil
 }
 
 func (t *TUN) pinServerRoute(serverAddr netip.Addr) error {
@@ -271,9 +240,6 @@ func (t *TUN) Close() error {
 }
 
 func (t *TUN) closeActiveTunnel() error {
-	if t.defaultRouteWatcherCancel != nil {
-		t.defaultRouteWatcherCancel()
-	}
 	cleanupErrs := t.cleanupSettings(t.settings)
 	if t.tun != nil {
 		if err := t.tun.Close(); err != nil {

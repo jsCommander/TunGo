@@ -133,94 +133,25 @@ func TestRunTunnelRetainsManagerWhenDeferredCleanupFails(t *testing.T) {
 	}
 }
 
-func TestRunTunnelClearsPreviousSessionState(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		readyAt time.Time
-	}{
-		{name: "before first session"},
-		{name: "after stable session", readyAt: time.Now().Add(-6 * time.Minute)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tunnel := &clientTestTUN{}
-			client := newTestClientWithUnavailableServer(t)
-			client.tunManager = tunnel
-			client.sessionReadyAt = tc.readyAt
-			for range 2 {
-				if err := client.runTunnel(t.Context()); err == nil || !strings.Contains(err.Error(), "503") {
-					t.Fatalf("runTunnel() error = %v, want unavailable server", err)
-				}
-				if client.tunManager != nil || !client.sessionReadyAt.IsZero() {
-					t.Fatal("previous session state was retained")
-				}
-				if client.Ready() {
-					t.Fatal("failed connection marked the session ready")
-				}
-			}
-			if got := tunnel.closeCalls.Load(); got != 1 {
-				t.Fatalf("Close() calls = %d, want 1", got)
-			}
-		})
-	}
-}
-
-type clientTestReconnectHandler struct {
-	slog.Handler
-	reconnecting chan struct{}
-}
-
-func (h clientTestReconnectHandler) Handle(ctx context.Context, record slog.Record) error {
-	if record.Message == "session error, reconnecting" {
-		select {
-		case h.reconnecting <- struct{}{}:
-		default:
-		}
-	}
-	return h.Handler.Handle(ctx, record)
-}
-
-func TestClientStopsDuringReconnectDelay(t *testing.T) {
+func TestRunReturnsFirstTransportFailureAfterCleanup(t *testing.T) {
 	tunnel := &clientTestTUN{}
 	client := newTestClientWithUnavailableServer(t)
 	client.tunManager = tunnel
-	reconnecting := make(chan struct{}, 1)
-	originalLogger := slog.Default()
-	slog.SetDefault(slog.New(clientTestReconnectHandler{
-		Handler:      slog.NewTextHandler(io.Discard, nil),
-		reconnecting: reconnecting,
-	}))
-	t.Cleanup(func() { slog.SetDefault(originalLogger) })
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- client.Run(ctx) }()
-
-	select {
-	case <-reconnecting:
-	case err := <-done:
-		t.Fatalf("Run() returned before reconnecting: %v", err)
-	case <-time.After(2 * time.Second):
-		t.Fatal("client did not reach the reconnect delay")
+	var attempts int
+	client.SetTunFactory(func(*clientconfig.Configuration) (TunManager, error) {
+		attempts++
+		return &clientTestTUN{}, nil
+	})
+	if err := client.Run(ctx); err == nil || !strings.Contains(err.Error(), "503") {
+		t.Fatalf("Run() error = %v, want unavailable server", err)
 	}
-	cancel()
-
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("Run() error = %v", err)
-		}
-	case <-time.After(reconnectInterval / 2):
-		t.Fatal("client did not stop after cancellation")
+	if attempts != 1 || client.Ready() || client.tunManager != nil {
+		t.Fatalf("attempts=%d, ready=%v, manager=%v", attempts, client.Ready(), client.tunManager)
 	}
 	if got := tunnel.closeCalls.Load(); got != 1 {
 		t.Fatalf("Close() calls = %d, want preflight cleanup", got)
-	}
-	// Exactly one session failed, so the next failure is still below the threshold.
-	if rotated, name, err := client.failover.OnFail(); err != nil || rotated || name != "" {
-		t.Fatalf("second failure = %v, %q, %v; want no rotation", rotated, name, err)
-	}
-	if rotated, name, err := client.failover.OnFail(); !errors.Is(err, ErrNoFailoverCandidates) || rotated || name != "" {
-		t.Fatalf("third failure = %v, %q, %v; want ErrNoFailoverCandidates", rotated, name, err)
 	}
 }
 
@@ -334,19 +265,19 @@ func TestClientWithCanceledContextDoesNotStartSession(t *testing.T) {
 	}
 }
 
-func TestRunSessionReturnsConfigurationError(t *testing.T) {
+func TestRunReturnsMissingConfiguration(t *testing.T) {
 	client := newTestClient(t)
 
-	err := client.runSession(t.Context())
+	err := client.Run(t.Context())
 	if !errors.Is(err, ErrInvalidConfiguration) || !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("runSession() error = %v, want missing configuration", err)
+		t.Fatalf("Run() error = %v, want missing configuration", err)
 	}
 	if client.tunManager != nil || client.Ready() {
 		t.Fatal("invalid configuration started a tunnel session")
 	}
 }
 
-func TestRunSessionCancellationStopsForward(t *testing.T) {
+func TestRunCancellationStopsForward(t *testing.T) {
 	stubClientNetworkCommands(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -376,7 +307,7 @@ func TestRunSessionCancellationStopsForward(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	done := make(chan error, 1)
-	go func() { done <- client.runSession(ctx) }()
+	go func() { done <- client.Run(ctx) }()
 
 	var serverConn net.Conn
 	select {
@@ -387,9 +318,9 @@ func TestRunSessionCancellationStopsForward(t *testing.T) {
 		serverConn = result.conn
 		t.Cleanup(func() { _ = serverConn.Close() })
 	case err := <-done:
-		t.Fatalf("runSession() returned before connecting: %v", err)
+		t.Fatalf("Run() returned before connecting: %v", err)
 	case <-time.After(2 * time.Second):
-		t.Fatal("runSession() did not connect")
+		t.Fatal("Run() did not connect")
 	}
 
 	connectionClosed := make(chan struct{})
@@ -402,11 +333,11 @@ func TestRunSessionCancellationStopsForward(t *testing.T) {
 
 	select {
 	case err := <-done:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("runSession() error = %v, want context cancellation", err)
+		if err != nil {
+			t.Fatalf("Run() error = %v, want clean cancellation", err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("runSession() did not stop after cancellation")
+		t.Fatal("Run() did not stop after cancellation")
 	}
 
 	select {
@@ -414,7 +345,7 @@ func TestRunSessionCancellationStopsForward(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("connection remained open after cancellation")
 	}
-	if client.Ready() || !client.sessionReadyAt.IsZero() || client.tunManager != nil {
+	if client.Ready() || client.tunManager != nil {
 		t.Fatal("an interrupted handshake marked the session ready or retained the tunnel manager")
 	}
 }
