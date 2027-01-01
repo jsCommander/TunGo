@@ -69,6 +69,7 @@ func (k *Keepalive) Watch() error {
 				return err
 			}
 		case <-k.probes:
+			slog.Debug("keepalive: resume probe")
 			if err := k.sendPing(); err != nil {
 				slog.Warn("keepalive: send ping", "err", err)
 			}
@@ -79,6 +80,7 @@ func (k *Keepalive) Watch() error {
 			case <-timeout.C:
 				idle := k.activitySW.Elapsed()
 				if idle > probeTimeout {
+					slog.Debug("keepalive: probe timed out")
 					return ErrProbeTimeout
 				}
 				slog.Debug("keepalive: probe ok")
